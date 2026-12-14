@@ -94,6 +94,11 @@ struct RecipientDetailView: View {
         )
         modelContext.insert(organization)
         modelContext.insert(affiliation)
+        if recipient.affiliations == nil {
+            recipient.affiliations = [affiliation]
+        } else {
+            recipient.affiliations?.append(affiliation)
+        }
     }
 
     private var postalCodeBinding: Binding<String> {

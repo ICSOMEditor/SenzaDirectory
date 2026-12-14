@@ -101,6 +101,7 @@ struct ContentView: View {
         withAnimation {
             let recipient = Recipient(firstName: "New", lastName: "Recipient")
             modelContext.insert(recipient)
+            try? modelContext.save()
             selectedRecipientID = recipient.persistentModelID
         }
     }
@@ -174,7 +175,7 @@ private struct RecipientDetailDestination: View {
     let recipientID: PersistentIdentifier
 
     var body: some View {
-        if let recipient = modelContext.model(for: recipientID) as? Recipient {
+        if let recipient = registeredRecipient {
             RecipientDetailView(recipient: recipient)
         } else {
             ContentUnavailableView(
@@ -183,6 +184,10 @@ private struct RecipientDetailDestination: View {
                 description: Text("The selected recipient may have been deleted.")
             )
         }
+    }
+
+    private var registeredRecipient: Recipient? {
+        modelContext.registeredModel(for: recipientID)
     }
 }
 

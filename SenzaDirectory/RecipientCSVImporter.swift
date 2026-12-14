@@ -240,6 +240,11 @@ enum RecipientCSVImporter {
         if affiliation == nil {
             let newAffiliation = Affiliation(recipient: recipient, organization: organization)
             context.insert(newAffiliation)
+            if recipient.affiliations == nil {
+                recipient.affiliations = [newAffiliation]
+            } else {
+                recipient.affiliations?.append(newAffiliation)
+            }
             affiliation = newAffiliation
         }
 
