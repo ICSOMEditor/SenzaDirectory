@@ -469,16 +469,12 @@ enum RecipientCSVImporter {
     }
 
     private static func personNameKeys(firstName: String, lastName: String, displayName: String) -> Set<String> {
-        var names = Set<String>()
         let splitName = normalizedName([firstName, lastName].filter { !$0.isEmpty }.joined(separator: " "))
         if !splitName.isEmpty {
-            names.insert(splitName)
+            return [splitName]
         }
         let normalizedDisplayName = normalizedName(displayName)
-        if !normalizedDisplayName.isEmpty {
-            names.insert(normalizedDisplayName)
-        }
-        return names
+        return normalizedDisplayName.isEmpty ? [] : [normalizedDisplayName]
     }
 
     private static func recipientNameKeys(_ recipient: Recipient) -> Set<String> {

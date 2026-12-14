@@ -425,6 +425,35 @@ struct SenzaDirectoryTests {
         #expect(recipient.displayNameOverride == "Dr. Jane Doe")
     }
 
+    @Test func csvImportDoesNotMergeDifferentPersonalNamesSharingDisplayLabel() throws {
+        let context = try makeTestContext()
+        let existing = Recipient(
+            firstName: "Alice",
+            lastName: "Smith",
+            displayNameOverride: "Smith Family",
+            email: "alice@example.org",
+            street1: "100 Main St",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60601"
+        )
+        context.insert(existing)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        first_name,last_name,display_name,email,street1,city,state,postal_code
+        Bob,Jones,Smith Family,bob@example.org,100 Main St,Chicago,IL,60601
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let recipients = try context.fetch(FetchDescriptor<Recipient>())
+
+        #expect(summary.insertedRecipients == 1)
+        #expect(recipients.count == 2)
+        #expect(existing.firstName == "Alice")
+        #expect(existing.email == "alice@example.org")
+    }
+
     @Test func csvImportDoesNotMergeOrganizationBranchesWithDifferentPartialAddresses() throws {
         let context = try makeTestContext()
         let organization = Organization(name: "Example Library", kind: .institution)
