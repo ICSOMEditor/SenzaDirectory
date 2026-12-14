@@ -355,17 +355,6 @@ enum RecipientCSVImporter {
             }
         }
 
-        if !rowName.isEmpty && !rowOrganization.isEmpty {
-            let rosterMatches = recipients.filter { recipient in
-                normalizedName(recipient.fullName) == rowName &&
-                recipientHasOrganization(recipient, normalizedOrganization: rowOrganization) &&
-                emailsAreCompatible(recipient.email, rowEmail)
-            }
-            if rosterMatches.count == 1 {
-                return rosterMatches[0]
-            }
-        }
-
         if rowName.isEmpty && !rowOrganization.isEmpty {
             let organizationMatches = recipients.filter { recipient in
                 normalizedName(recipient.fullName).isEmpty &&
