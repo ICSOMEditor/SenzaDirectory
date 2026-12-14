@@ -425,6 +425,51 @@ struct SenzaDirectoryTests {
         #expect(recipient.displayNameOverride == "Dr. Jane Doe")
     }
 
+    @Test func csvImportClearsOldStreet2WhenPrimaryAddressChanges() throws {
+        let context = try makeTestContext()
+        let recipient = Recipient(
+            firstName: "Jane",
+            lastName: "Doe",
+            email: "jane@example.org",
+            street1: "100 Old St",
+            street2: "Apt 4B",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60601"
+        )
+        context.insert(recipient)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        first_name,last_name,email,street1,street2,city,state,postal_code
+        Jane,Doe,jane@example.org,200 New Ave,,Chicago,IL,60602
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+
+        #expect(summary.updatedRecipients == 1)
+        #expect(recipient.street1 == "200 New Ave")
+        #expect(recipient.street2 == "")
+    }
+
+    @Test func csvImportAppliesCorrectedFullNameWhenSplitCellsAreBlank() throws {
+        let context = try makeTestContext()
+        let recipient = Recipient(firstName: "Jane", lastName: "Smith", email: "jane@example.org")
+        context.insert(recipient)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        first_name,last_name,full_name,email
+        ,,Jane Doe,jane@example.org
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+
+        #expect(summary.updatedRecipients == 1)
+        #expect(recipient.firstName == "Jane")
+        #expect(recipient.lastName == "Doe")
+    }
+
     @Test func csvImportDoesNotMergeDifferentPersonalNamesSharingDisplayLabel() throws {
         let context = try makeTestContext()
         let existing = Recipient(

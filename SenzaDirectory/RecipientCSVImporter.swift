@@ -77,7 +77,8 @@ enum RecipientCSVImporter {
 
             var firstName = firstNameField?.value ?? ""
             var lastName = lastNameField?.value ?? ""
-            if firstName.isEmpty && lastName.isEmpty, let fullName = fullNameField?.value, !fullName.isEmpty {
+            let usesFullName = firstName.isEmpty && lastName.isEmpty && !(fullNameField?.value ?? "").isEmpty
+            if usesFullName, let fullName = fullNameField?.value {
                 let split = splitFullName(fullName)
                 firstName = split.first
                 lastName = split.last
@@ -121,6 +122,7 @@ enum RecipientCSVImporter {
                 lastNameField: lastNameField,
                 splitFirstName: firstName,
                 splitLastName: lastName,
+                usesFullName: usesFullName,
                 displayNameField: displayNameField,
                 emailField: emailField,
                 issues: &summary.issues
@@ -161,28 +163,21 @@ enum RecipientCSVImporter {
         lastNameField: CSVField?,
         splitFirstName: String,
         splitLastName: String,
+        usesFullName: Bool,
         displayNameField: CSVField?,
         emailField: CSVField?,
         issues: inout [CSVImportIssue]
     ) {
-        if let firstNameField {
-            if !firstNameField.value.isEmpty {
-                recipient.firstName = firstNameField.value
-            } else if recipient.firstName.isEmpty {
-                recipient.firstName = splitFirstName
-            }
-        } else if recipient.firstName.isEmpty {
+        if usesFullName {
             recipient.firstName = splitFirstName
-        }
-
-        if let lastNameField {
-            if !lastNameField.value.isEmpty {
-                recipient.lastName = lastNameField.value
-            } else if recipient.lastName.isEmpty {
-                recipient.lastName = splitLastName
-            }
-        } else if recipient.lastName.isEmpty {
             recipient.lastName = splitLastName
+        } else {
+            if let firstNameField, !firstNameField.value.isEmpty {
+                recipient.firstName = firstNameField.value
+            }
+            if let lastNameField, !lastNameField.value.isEmpty {
+                recipient.lastName = lastNameField.value
+            }
         }
 
         if let displayNameField, !displayNameField.value.isEmpty {
@@ -198,12 +193,25 @@ enum RecipientCSVImporter {
         let stateField = field(in: row, aliases: stateAliases)
         let postalCodeField = field(in: row, aliases: postalCodeAliases)
         if street1Field != nil || street2Field != nil || cityField != nil || stateField != nil || postalCodeField != nil {
+            let newStreet1 = importedText(street1Field, fallback: recipient.street1)
+            let newCity = importedText(cityField, fallback: recipient.city)
+            let newState = importedText(stateField, fallback: recipient.state)
+            let newPostalCode = importedText(postalCodeField, fallback: recipient.postalCode)
+            let primaryAddressChanged = newStreet1 != recipient.street1 || newCity != recipient.city ||
+                newState != recipient.state || newPostalCode != recipient.postalCode
+            let newStreet2: String
+            if street2Field?.value.isEmpty == true && primaryAddressChanged {
+                newStreet2 = ""
+            } else {
+                newStreet2 = importedText(street2Field, fallback: recipient.street2)
+            }
+
             recipient.updateAddress(
-                street1: importedText(street1Field, fallback: recipient.street1),
-                street2: importedText(street2Field, fallback: recipient.street2),
-                city: importedText(cityField, fallback: recipient.city),
-                state: importedText(stateField, fallback: recipient.state),
-                postalCode: importedText(postalCodeField, fallback: recipient.postalCode)
+                street1: newStreet1,
+                street2: newStreet2,
+                city: newCity,
+                state: newState,
+                postalCode: newPostalCode
             )
         }
 
