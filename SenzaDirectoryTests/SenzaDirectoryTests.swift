@@ -425,6 +425,60 @@ struct SenzaDirectoryTests {
         #expect(recipient.displayNameOverride == "Dr. Jane Doe")
     }
 
+    @Test func csvImportDoesNotMergeNamesakesWithConflictingPartialAddresses() throws {
+        let context = try makeTestContext()
+        let existing = Recipient(
+            firstName: "Jane",
+            lastName: "Doe",
+            street1: "100 Main St",
+            city: "Chicago",
+            state: "IL"
+        )
+        context.insert(existing)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        first_name,last_name,street1,city,state
+        Jane,Doe,200 Other Ave,Chicago,IL
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let recipients = try context.fetch(FetchDescriptor<Recipient>())
+
+        #expect(summary.insertedRecipients == 1)
+        #expect(recipients.count == 2)
+        #expect(existing.street1 == "100 Main St")
+    }
+
+    @Test func addresslessOrganizationRowUpdatesSingleLocatedRecipient() throws {
+        let context = try makeTestContext()
+        let organization = Organization(name: "Example Library", kind: .institution)
+        let recipient = Recipient(
+            street1: "100 Main St",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60601"
+        )
+        let affiliation = Affiliation(recipient: recipient, organization: organization, isPrimary: true)
+        context.insert(organization)
+        context.insert(recipient)
+        context.insert(affiliation)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        organization,notes
+        Example Library,Updated note
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let recipients = try context.fetch(FetchDescriptor<Recipient>())
+
+        #expect(summary.insertedRecipients == 0)
+        #expect(summary.updatedRecipients == 1)
+        #expect(recipients.count == 1)
+        #expect(recipient.notes == "Updated note")
+    }
+
     @Test func csvImportUsesFullNameWhenSplitNameColumnsAreBlank() throws {
         let context = try makeTestContext()
         let recipient = Recipient(firstName: "Jane", lastName: "Doe", email: "jane@example.org")

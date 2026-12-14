@@ -372,7 +372,15 @@ enum RecipientCSVImporter {
         if !rowNames.isEmpty {
             let nameMatches = recipients.filter { recipient in
                 !recipientNameKeys(recipient).isDisjoint(with: rowNames) &&
-                !addressesConflict(recipient, rowAddressKey: rowAddressKey) &&
+                !addressesConflict(
+                    recipient,
+                    rowAddressKey: rowAddressKey,
+                    street1: street1,
+                    street2: street2,
+                    city: city,
+                    state: state,
+                    postalCode: postalCode
+                ) &&
                 emailsAreCompatible(recipient.email, rowEmail)
             }
             if nameMatches.count == 1 {
@@ -403,6 +411,9 @@ enum RecipientCSVImporter {
                     }
                 }
             } else {
+                if organizationRecipients.count == 1 {
+                    return organizationRecipients[0]
+                }
                 let blankAddressMatches = organizationRecipients.filter { !$0.hasMailingAddress }
                 if blankAddressMatches.count == 1 {
                     return blankAddressMatches[0]
@@ -460,11 +471,30 @@ enum RecipientCSVImporter {
         return recipient.normalizedAddressKey == rowAddressKey
     }
 
-    private static func addressesConflict(_ recipient: Recipient, rowAddressKey: String?) -> Bool {
-        guard let rowAddressKey, recipient.hasMailingAddress else {
-            return false
+    private static func addressesConflict(
+        _ recipient: Recipient,
+        rowAddressKey: String?,
+        street1: String,
+        street2: String,
+        city: String,
+        state: String,
+        postalCode: String
+    ) -> Bool {
+        if let rowAddressKey, recipient.hasMailingAddress, recipient.normalizedAddressKey != rowAddressKey {
+            return true
         }
-        return recipient.normalizedAddressKey != rowAddressKey
+
+        func populatedValuesConflict(_ rowValue: String, _ recipientValue: String, isPostalCode: Bool = false) -> Bool {
+            let normalizedRowValue = normalizedName(isPostalCode ? AddressNormalization.normalizePostalCode(rowValue) : rowValue)
+            let normalizedRecipientValue = normalizedName(isPostalCode ? AddressNormalization.normalizePostalCode(recipientValue) : recipientValue)
+            return !normalizedRowValue.isEmpty && !normalizedRecipientValue.isEmpty && normalizedRowValue != normalizedRecipientValue
+        }
+
+        return populatedValuesConflict(street1, recipient.street1) ||
+            populatedValuesConflict(street2, recipient.street2) ||
+            populatedValuesConflict(city, recipient.city) ||
+            populatedValuesConflict(state, recipient.state) ||
+            populatedValuesConflict(postalCode, recipient.postalCode, isPostalCode: true)
     }
 
     private static func namesConflict(_ recipient: Recipient, rowNames: Set<String>) -> Bool {
