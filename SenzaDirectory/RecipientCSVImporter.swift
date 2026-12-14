@@ -200,8 +200,10 @@ enum RecipientCSVImporter {
             let newCity = importedText(cityField, fallback: recipient.city)
             let newState = importedText(stateField, fallback: recipient.state)
             let newPostalCode = importedText(postalCodeField, fallback: recipient.postalCode)
-            let primaryAddressChanged = newStreet1 != recipient.street1 || newCity != recipient.city ||
-                newState != recipient.state || newPostalCode != recipient.postalCode
+            let primaryAddressChanged = normalizedName(newStreet1) != normalizedName(recipient.street1) ||
+                normalizedName(newCity) != normalizedName(recipient.city) ||
+                normalizedName(newState) != normalizedName(recipient.state) ||
+                AddressNormalization.normalizePostalCode(newPostalCode) != AddressNormalization.normalizePostalCode(recipient.postalCode)
             let newStreet2: String
             if street2Field?.value.isEmpty == true && primaryAddressChanged {
                 newStreet2 = ""

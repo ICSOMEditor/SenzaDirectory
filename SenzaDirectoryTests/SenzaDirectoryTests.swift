@@ -452,6 +452,33 @@ struct SenzaDirectoryTests {
         #expect(recipient.street2 == "")
     }
 
+    @Test func csvImportTreatsSpreadsheetZipFormattingAsSameAddress() throws {
+        let context = try makeTestContext()
+        let recipient = Recipient(
+            firstName: "Jane",
+            lastName: "Doe",
+            email: "jane@example.org",
+            street1: "100 Main St",
+            street2: "Apt 4B",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60601"
+        )
+        context.insert(recipient)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        first_name,last_name,email,street1,street2,city,state,postal_code
+        Jane,Doe,jane@example.org,100 Main St,,Chicago,IL,60601.0
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+
+        #expect(summary.updatedRecipients == 1)
+        #expect(recipient.postalCode == "60601")
+        #expect(recipient.street2 == "Apt 4B")
+    }
+
     @Test func csvImportAppliesCorrectedFullNameWhenSplitCellsAreBlank() throws {
         let context = try makeTestContext()
         let recipient = Recipient(firstName: "Jane", lastName: "Smith", email: "jane@example.org")
