@@ -192,4 +192,62 @@ struct SenzaDirectoryTests {
         #expect(remainingAffiliations.isEmpty)
         #expect(remainingReturns.isEmpty)
     }
+
+    @Test func csvParserHandlesQuotedCommasNewlinesAndEscapedQuotes() throws {
+        let table = try RecipientCSVParser.parse("first_name,last_name,notes\nJane,Doe,\"Line one\nLine \"\"two\"\"\"\nPat,Smith,\"Chicago, IL\"\n")
+
+        #expect(table.rows.count == 2)
+        #expect(table.rows[0].valuesByHeader["first_name"] == "Jane")
+        #expect(table.rows[0].valuesByHeader["notes"] == "Line one\nLine \"two\"")
+        #expect(table.rows[1].valuesByHeader["notes"] == "Chicago, IL")
+    }
+
+    @Test func csvImportCreatesRecipientOrganizationAndPrimaryAffiliation() throws {
+        let context = try makeTestContext()
+        let table = try RecipientCSVParser.parse("""
+        First Name,Last Name,Email,Address,City,State,ZIP,Orchestra,Status,Source,Delivery Preference
+        Jane,Doe,jane@example.org,100 Main St,Chicago,IL,60601,Chicago Lyric Opera Orchestra,Active,ICSOM.info,Print
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let recipients = try context.fetch(FetchDescriptor<Recipient>())
+        let organizations = try context.fetch(FetchDescriptor<Organization>())
+
+        #expect(summary.insertedRecipients == 1)
+        #expect(summary.createdOrganizations == 1)
+        #expect(recipients.count == 1)
+        #expect(organizations.count == 1)
+        #expect(recipients[0].fullName == "Jane Doe")
+        #expect(recipients[0].primaryAffiliation?.organization?.name == "Chicago Lyric Opera Orchestra")
+        #expect(recipients[0].primaryAffiliation?.orchestraStatus == .active)
+        #expect(recipients[0].primaryAffiliation?.isPrimary == true)
+        #expect(recipients[0].isEligibleForMailing == true)
+    }
+
+    @Test func csvImportUpdatesExistingRecipientInsteadOfDuplicatingMatchingAddress() throws {
+        let context = try makeTestContext()
+        let recipient = Recipient(
+            firstName: "Jane",
+            lastName: "Doe",
+            street1: "100 Main St",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60601"
+        )
+        context.insert(recipient)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        first_name,last_name,street1,city,state,postal_code,email
+        Jane,Doe,100 Main St,Chicago,IL,60601,jane@example.org
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let recipients = try context.fetch(FetchDescriptor<Recipient>())
+
+        #expect(summary.insertedRecipients == 0)
+        #expect(summary.updatedRecipients == 1)
+        #expect(recipients.count == 1)
+        #expect(recipients[0].email == "jane@example.org")
+    }
 }

@@ -1,34 +1,35 @@
 import SwiftUI
 import SwiftData
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: [SortDescriptor(\Recipient.lastName), SortDescriptor(\Recipient.firstName)])
     private var recipients: [Recipient]
 
+    @State private var selectedRecipientID: PersistentIdentifier?
+    @State private var searchText = ""
+    @State private var isImportingCSV = false
+    @State private var importMessage: String?
+
     var body: some View {
         NavigationSplitView {
-            List {
-                ForEach(recipients) { recipient in
-                    NavigationLink {
-                        RecipientDetailView(recipient: recipient)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(recipient.fullName.isEmpty ? recipient.mailingCompany : recipient.fullName)
-                                .font(.headline)
-                            if !recipient.mailingCompany.isEmpty && !recipient.fullName.isEmpty {
-                                Text(recipient.mailingCompany)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+            List(selection: $selectedRecipientID) {
+                ForEach(filteredRecipients) { recipient in
+                    NavigationLink(value: recipient.persistentModelID) {
+                        RecipientRow(recipient: recipient)
                     }
+                    .tag(recipient.persistentModelID)
                 }
                 .onDelete(perform: deleteRecipients)
             }
             .navigationTitle("Directory")
+            .searchable(text: $searchText, prompt: "Search recipients")
+            .navigationDestination(for: PersistentIdentifier.self) { recipientID in
+                RecipientDetailDestination(recipientID: recipientID)
+            }
 #if os(macOS)
-            .navigationSplitViewColumnWidth(min: 220, ideal: 260)
+            .navigationSplitViewColumnWidth(min: 240, ideal: 300)
 #endif
             .toolbar {
 #if os(iOS)
@@ -37,84 +38,151 @@ struct ContentView: View {
                 }
 #endif
                 ToolbarItem {
+                    Button {
+                        isImportingCSV = true
+                    } label: {
+                        Label("Import CSV", systemImage: "square.and.arrow.down")
+                    }
+                }
+                ToolbarItem {
                     Button(action: addRecipient) {
                         Label("Add Recipient", systemImage: "plus")
                     }
                 }
             }
         } detail: {
-            Text("Select a recipient")
-                .foregroundStyle(.secondary)
+            ContentUnavailableView(
+                "Select a Recipient",
+                systemImage: "person.crop.rectangle",
+                description: Text("Choose someone from the directory, add a recipient, or import a CSV file.")
+            )
         }
+        .fileImporter(
+            isPresented: $isImportingCSV,
+            allowedContentTypes: [.commaSeparatedText, .plainText],
+            allowsMultipleSelection: false
+        ) { result in
+            handleCSVImport(result)
+        }
+        .alert("CSV Import", isPresented: importMessageIsPresented) {
+            Button("OK", role: .cancel) {
+                importMessage = nil
+            }
+        } message: {
+            Text(importMessage ?? "")
+        }
+    }
+
+    private var filteredRecipients: [Recipient] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return recipients }
+        let lowercaseQuery = query.lowercased()
+        return recipients.filter { recipient in
+            recipient.fullName.lowercased().contains(lowercaseQuery) ||
+            recipient.mailingCompany.lowercased().contains(lowercaseQuery) ||
+            recipient.email.lowercased().contains(lowercaseQuery) ||
+            recipient.city.lowercased().contains(lowercaseQuery) ||
+            recipient.state.lowercased().contains(lowercaseQuery)
+        }
+    }
+
+    private var importMessageIsPresented: Binding<Bool> {
+        Binding(
+            get: { importMessage != nil },
+            set: { isPresented in
+                if !isPresented {
+                    importMessage = nil
+                }
+            }
+        )
     }
 
     private func addRecipient() {
         withAnimation {
             let recipient = Recipient(firstName: "New", lastName: "Recipient")
             modelContext.insert(recipient)
+            selectedRecipientID = recipient.persistentModelID
         }
     }
 
     private func deleteRecipients(offsets: IndexSet) {
         withAnimation {
             for index in offsets {
-                modelContext.delete(recipients[index])
+                modelContext.delete(filteredRecipients[index])
+            }
+        }
+    }
+
+    private func handleCSVImport(_ result: Result<[URL], Error>) {
+        do {
+            guard let url = try result.get().first else { return }
+            try importCSV(from: url)
+        } catch {
+            importMessage = error.localizedDescription
+        }
+    }
+
+    private func importCSV(from url: URL) throws {
+        let didAccessSecurityScope = url.startAccessingSecurityScopedResource()
+        defer {
+            if didAccessSecurityScope {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        let data = try Data(contentsOf: url)
+        guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else {
+            throw CSVImportError.unreadableFile
+        }
+        let table = try RecipientCSVParser.parse(text)
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: modelContext)
+        importMessage = summary.displayMessage
+    }
+}
+
+private struct RecipientRow: View {
+    let recipient: Recipient
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text(recipient.fullName.isEmpty ? recipient.mailingCompany : recipient.fullName)
+                    .font(.headline)
+                if !recipient.isEligibleForMailing {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .accessibilityLabel("Not eligible for mailing")
+                }
+            }
+            if !recipient.mailingCompany.isEmpty && !recipient.fullName.isEmpty {
+                Text(recipient.mailingCompany)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            if recipient.hasMailingAddress {
+                Text("\(recipient.city), \(recipient.state)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
     }
 }
 
-private struct RecipientDetailView: View {
-    let recipient: Recipient
+private struct RecipientDetailDestination: View {
+    @Environment(\.modelContext) private var modelContext
+    let recipientID: PersistentIdentifier
 
     var body: some View {
-        Form {
-            Section("Recipient") {
-                LabeledContent("Name", value: recipient.fullName)
-                LabeledContent("Source", value: recipient.source.displayName)
-                LabeledContent("Delivery", value: recipient.deliveryPreference.displayName)
-                LabeledContent("Mailable", value: recipient.isEligibleForMailing ? "Yes" : "No")
-            }
-
-            if recipient.hasMailingAddress {
-                Section("Mailing Address") {
-                    Text(recipient.street1)
-                    if !recipient.street2.isEmpty {
-                        Text(recipient.street2)
-                    }
-                    Text("\(recipient.city), \(recipient.state) \(recipient.postalCode)")
-                }
-            }
-
-            if let affiliations = recipient.affiliations, !affiliations.isEmpty {
-                Section("Affiliations") {
-                    ForEach(affiliations) { affiliation in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(affiliation.organization?.name ?? "Unknown Organization")
-                            if !affiliation.title.isEmpty {
-                                Text(affiliation.title)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            if let status = affiliation.orchestraStatus {
-                                Text(status.displayName)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-            }
-
-            if let returns = recipient.mailReturns, !returns.isEmpty {
-                Section("Returned Mail") {
-                    ForEach(returns) { mailReturn in
-                        LabeledContent(mailReturn.issueCode, value: mailReturn.street1)
-                    }
-                }
-            }
+        if let recipient = modelContext.model(for: recipientID) as? Recipient {
+            RecipientDetailView(recipient: recipient)
+        } else {
+            ContentUnavailableView(
+                "Recipient Not Found",
+                systemImage: "person.crop.circle.badge.questionmark",
+                description: Text("The selected recipient may have been deleted.")
+            )
         }
-        .navigationTitle(recipient.fullName.isEmpty ? recipient.mailingCompany : recipient.fullName)
     }
 }
 
