@@ -583,6 +583,44 @@ struct SenzaDirectoryTests {
         #expect(recipient.email == "alice@example.org")
     }
 
+    @Test func csvImportDoesNotUseSharedEmailWhenAddresseeNamesAnotherPerson() throws {
+        let context = try makeTestContext()
+        let sharedEmailHolder = Recipient(
+            firstName: "Bob",
+            lastName: "Jones",
+            email: "family@example.org",
+            street1: "100 Main St",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60601"
+        )
+        let namedRecipient = Recipient(
+            firstName: "Jane",
+            lastName: "Doe",
+            street1: "100 Main St",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60601"
+        )
+        context.insert(sharedEmailHolder)
+        context.insert(namedRecipient)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        display_name,email,street1,city,state,postal_code
+        Jane Doe,family@example.org,100 Main St,Chicago,IL,60601
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let recipients = try context.fetch(FetchDescriptor<Recipient>())
+
+        #expect(summary.insertedRecipients == 0)
+        #expect(summary.updatedRecipients == 1)
+        #expect(recipients.count == 2)
+        #expect(sharedEmailHolder.firstName == "Bob")
+        #expect(namedRecipient.email == "family@example.org")
+    }
+
     @Test func csvImportPrefersExactEmailOverSharedAddresseeAtRowAddress() throws {
         let context = try makeTestContext()
         let blankEmailAtAddress = Recipient(

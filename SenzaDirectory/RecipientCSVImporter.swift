@@ -369,7 +369,7 @@ enum RecipientCSVImporter {
             guard !rowEmail.isEmpty else { return nil }
             let emailMatches = recipients.filter { recipient in
                 normalizedName(recipient.email) == rowEmail &&
-                (!namesConflict(recipient, rowNames: rowNames) || addressesMatch(recipient, rowAddressKey: rowAddressKey))
+                !namesConflict(recipient, rowNames: rowNames)
             }
             return emailMatches.count == 1 ? emailMatches[0] : nil
         }
@@ -524,13 +524,6 @@ enum RecipientCSVImporter {
             keys.insert(normalizedDisplayName)
         }
         return keys
-    }
-
-    private static func addressesMatch(_ recipient: Recipient, rowAddressKey: String?) -> Bool {
-        guard let rowAddressKey, recipient.hasMailingAddress else {
-            return false
-        }
-        return recipient.normalizedAddressKey == rowAddressKey
     }
 
     private static func addressesConflict(
