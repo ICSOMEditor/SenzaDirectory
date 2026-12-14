@@ -554,6 +554,35 @@ struct SenzaDirectoryTests {
         #expect(recipient.notes == "Updated note")
     }
 
+    @Test func csvImportDoesNotOverwriteRecipientWhenAddresseeEmailConflicts() throws {
+        let context = try makeTestContext()
+        let recipient = Recipient(
+            firstName: "Alice",
+            lastName: "Smith",
+            displayNameOverride: "Smith Family",
+            email: "alice@example.org",
+            street1: "100 Main St",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60601"
+        )
+        context.insert(recipient)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        display_name,email,street1,city,state,postal_code
+        Smith Family,bob@example.org,100 Main St,Chicago,IL,60601
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let recipients = try context.fetch(FetchDescriptor<Recipient>())
+
+        #expect(summary.insertedRecipients == 1)
+        #expect(recipients.count == 2)
+        #expect(recipient.firstName == "Alice")
+        #expect(recipient.email == "alice@example.org")
+    }
+
     @Test func csvImportDoesNotMergeOrganizationBranchesWithDifferentPartialAddresses() throws {
         let context = try makeTestContext()
         let organization = Organization(name: "Example Library", kind: .institution)

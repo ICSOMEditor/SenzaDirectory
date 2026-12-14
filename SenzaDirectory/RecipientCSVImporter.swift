@@ -355,6 +355,7 @@ enum RecipientCSVImporter {
     ) -> Recipient? {
         let rowEmail = normalizedName(email)
         let rowNames = personNameKeys(firstName: firstName, lastName: lastName, displayName: displayName)
+        let rowHasPersonalName = !normalizedName([firstName, lastName].filter { !$0.isEmpty }.joined(separator: " ")).isEmpty
         let rowOrganization = normalizedName(organizationName)
         let rowAddressKey = completeAddressKey(
             street1: street1,
@@ -370,7 +371,8 @@ enum RecipientCSVImporter {
             let addressMatches = recipients.filter { recipient in
                 recipient.hasMailingAddress &&
                 recipient.normalizedAddressKey == rowAddressKey &&
-                !recipientNameKeys(recipient).isDisjoint(with: rowNames)
+                !recipientNameKeys(recipient).isDisjoint(with: rowNames) &&
+                (rowHasPersonalName || emailsAreCompatible(recipient.email, rowEmail))
             }
             if addressMatches.count == 1 {
                 return addressMatches[0]
