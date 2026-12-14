@@ -583,6 +583,34 @@ struct SenzaDirectoryTests {
         #expect(recipient.email == "alice@example.org")
     }
 
+    @Test func csvImportTreatsAddresseeMatchingPersonalNameAsStrongIdentity() throws {
+        let context = try makeTestContext()
+        let recipient = Recipient(
+            firstName: "Jane",
+            lastName: "Doe",
+            email: "old@example.org",
+            street1: "100 Main St",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60601"
+        )
+        context.insert(recipient)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        display_name,email,street1,city,state,postal_code
+        Jane Doe,new@example.org,100 Main St,Chicago,IL,60601
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let recipients = try context.fetch(FetchDescriptor<Recipient>())
+
+        #expect(summary.insertedRecipients == 0)
+        #expect(summary.updatedRecipients == 1)
+        #expect(recipients.count == 1)
+        #expect(recipient.email == "new@example.org")
+    }
+
     @Test func csvImportDoesNotMergeOrganizationBranchesWithDifferentPartialAddresses() throws {
         let context = try makeTestContext()
         let organization = Organization(name: "Example Library", kind: .institution)

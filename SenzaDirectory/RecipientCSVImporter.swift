@@ -369,10 +369,11 @@ enum RecipientCSVImporter {
         // it outranks a shared email address and permits corrections to a saved email.
         if let rowAddressKey, !rowNames.isEmpty {
             let addressMatches = recipients.filter { recipient in
-                recipient.hasMailingAddress &&
+                let matchesPersonalName = !recipientPersonalNameKeys(recipient).isDisjoint(with: rowNames)
+                return recipient.hasMailingAddress &&
                 recipient.normalizedAddressKey == rowAddressKey &&
                 !recipientNameKeys(recipient).isDisjoint(with: rowNames) &&
-                (rowHasPersonalName || emailsAreCompatible(recipient.email, rowEmail))
+                (rowHasPersonalName || matchesPersonalName || emailsAreCompatible(recipient.email, rowEmail))
             }
             if addressMatches.count == 1 {
                 return addressMatches[0]
@@ -483,13 +484,22 @@ enum RecipientCSVImporter {
         )
     }
 
-    private static func personNameKeys(firstName: String, lastName: String, displayName: String) -> Set<String> {
+    private static func personalNameKeys(firstName: String, lastName: String) -> Set<String> {
         let splitName = normalizedName([firstName, lastName].filter { !$0.isEmpty }.joined(separator: " "))
-        if !splitName.isEmpty {
-            return [splitName]
+        return splitName.isEmpty ? [] : [splitName]
+    }
+
+    private static func personNameKeys(firstName: String, lastName: String, displayName: String) -> Set<String> {
+        let splitNames = personalNameKeys(firstName: firstName, lastName: lastName)
+        if !splitNames.isEmpty {
+            return splitNames
         }
         let normalizedDisplayName = normalizedName(displayName)
         return normalizedDisplayName.isEmpty ? [] : [normalizedDisplayName]
+    }
+
+    private static func recipientPersonalNameKeys(_ recipient: Recipient) -> Set<String> {
+        personalNameKeys(firstName: recipient.firstName, lastName: recipient.lastName)
     }
 
     private static func recipientNameKeys(_ recipient: Recipient) -> Set<String> {
