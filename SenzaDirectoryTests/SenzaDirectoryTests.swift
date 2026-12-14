@@ -232,6 +232,66 @@ struct SenzaDirectoryTests {
         #expect(recipients[0].isEligibleForMailing == true)
     }
 
+    @Test func csvImportDoesNotMergeDifferentPeopleSharingAnAddress() throws {
+        let context = try makeTestContext()
+        let existing = Recipient(
+            firstName: "Alex",
+            lastName: "Smith",
+            email: "alex@example.org",
+            street1: "100 Main St",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60601"
+        )
+        context.insert(existing)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        first_name,last_name,email,street1,city,state,postal_code
+        Jordan,Smith,jordan@example.org,100 Main St,Chicago,IL,60601
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let recipients = try context.fetch(FetchDescriptor<Recipient>())
+
+        #expect(summary.insertedRecipients == 1)
+        #expect(summary.updatedRecipients == 0)
+        #expect(recipients.count == 2)
+        #expect(existing.firstName == "Alex")
+        #expect(existing.email == "alex@example.org")
+    }
+
+    @Test func csvImportDoesNotUseStaleAddressAfterRecipientMoves() throws {
+        let context = try makeTestContext()
+        let existing = Recipient(
+            firstName: "Jane",
+            lastName: "Doe",
+            email: "jane@example.org",
+            street1: "100 Old St",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60601"
+        )
+        context.insert(existing)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        first_name,last_name,email,street1,city,state,postal_code
+        Jane,Doe,jane@example.org,200 New Ave,Chicago,IL,60602
+        John,Roe,john@example.org,100 Old St,Chicago,IL,60601
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let recipients = try context.fetch(FetchDescriptor<Recipient>())
+
+        #expect(summary.insertedRecipients == 1)
+        #expect(summary.updatedRecipients == 1)
+        #expect(recipients.count == 2)
+        #expect(existing.street1 == "200 New Ave")
+        let importedNewOccupant = recipients.contains { $0.fullName == "John Roe" && $0.street1 == "100 Old St" }
+        #expect(importedNewOccupant)
+    }
+
     @Test func csvImportUsesFullNameWhenSplitNameColumnsAreBlank() throws {
         let context = try makeTestContext()
         let recipient = Recipient(firstName: "Jane", lastName: "Doe", email: "jane@example.org")

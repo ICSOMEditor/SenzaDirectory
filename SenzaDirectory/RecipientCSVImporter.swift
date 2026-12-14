@@ -58,15 +58,11 @@ enum RecipientCSVImporter {
 
     static func importRows(_ rows: [CSVRow], into context: ModelContext) throws -> CSVImportSummary {
         var summary = CSVImportSummary()
-        let existingRecipients = try context.fetch(FetchDescriptor<Recipient>())
+        var allRecipients = try context.fetch(FetchDescriptor<Recipient>())
         let existingOrganizations = try context.fetch(FetchDescriptor<Organization>())
 
-        var recipientsByKey: [String: Recipient] = [:]
         var organizationsByName: [String: Organization] = [:]
 
-        for recipient in existingRecipients {
-            indexRecipient(recipient, into: &recipientsByKey)
-        }
         for organization in existingOrganizations {
             organizationsByName[normalizedName(organization.name)] = organization
         }
@@ -95,7 +91,8 @@ enum RecipientCSVImporter {
                 continue
             }
 
-            let lookupKeys = recipientLookupKeys(
+            let recipient = findMatchingRecipient(
+                in: allRecipients,
                 firstName: firstName,
                 lastName: lastName,
                 displayName: displayNameField?.value ?? "",
@@ -104,10 +101,9 @@ enum RecipientCSVImporter {
                 street2: value(in: row, aliases: street2Aliases) ?? "",
                 city: value(in: row, aliases: cityAliases) ?? "",
                 state: value(in: row, aliases: stateAliases) ?? "",
-                postalCode: value(in: row, aliases: postalCodeAliases) ?? ""
+                postalCode: value(in: row, aliases: postalCodeAliases) ?? "",
+                organizationName: organizationName
             )
-
-            let recipient = lookupKeys.lazy.compactMap { recipientsByKey[$0] }.first
             let isNew = recipient == nil
             let target: Recipient
             if let recipient {
@@ -115,6 +111,7 @@ enum RecipientCSVImporter {
             } else {
                 target = Recipient()
                 context.insert(target)
+                allRecipients.append(target)
             }
 
             applyRecipientFields(
@@ -151,7 +148,6 @@ enum RecipientCSVImporter {
             } else {
                 summary.updatedRecipients += 1
             }
-            indexRecipient(target, into: &recipientsByKey)
         }
 
         try context.save()
@@ -310,7 +306,8 @@ enum RecipientCSVImporter {
         return (parts.dropLast().joined(separator: " "), parts.last ?? "")
     }
 
-    private static func recipientLookupKeys(
+    private static func findMatchingRecipient(
+        in recipients: [Recipient],
         firstName: String,
         lastName: String,
         displayName: String,
@@ -319,42 +316,84 @@ enum RecipientCSVImporter {
         street2: String,
         city: String,
         state: String,
-        postalCode: String
-    ) -> [String] {
-        var keys: [String] = []
-        if !street1.isEmpty && !city.isEmpty && !state.isEmpty && !postalCode.isEmpty {
-            keys.append("address:" + AddressNormalization.normalizedAddressKey(
+        postalCode: String,
+        organizationName: String
+    ) -> Recipient? {
+        let rowEmail = normalizedName(email)
+        let rowName = normalizedPersonName(firstName: firstName, lastName: lastName, displayName: displayName)
+        let rowOrganization = normalizedName(organizationName)
+
+        if !rowEmail.isEmpty {
+            let emailMatches = recipients.filter { normalizedName($0.email) == rowEmail }
+            if emailMatches.count == 1 {
+                return emailMatches[0]
+            }
+            if !rowName.isEmpty {
+                let namedMatches = emailMatches.filter { normalizedName($0.fullName) == rowName }
+                if namedMatches.count == 1 {
+                    return namedMatches[0]
+                }
+            }
+        }
+
+        if !rowName.isEmpty && !street1.isEmpty && !city.isEmpty && !state.isEmpty && !postalCode.isEmpty {
+            let rowAddressKey = AddressNormalization.normalizedAddressKey(
                 street1: street1,
                 street2: street2,
                 city: city,
                 state: state,
                 postalCode: postalCode
-            ))
+            )
+            let addressMatches = recipients.filter { recipient in
+                recipient.hasMailingAddress &&
+                recipient.normalizedAddressKey == rowAddressKey &&
+                normalizedName(recipient.fullName) == rowName &&
+                emailsAreCompatible(recipient.email, rowEmail)
+            }
+            if addressMatches.count == 1 {
+                return addressMatches[0]
+            }
         }
-        if !email.isEmpty {
-            keys.append("email:" + normalizedName(email))
+
+        if !rowName.isEmpty && !rowOrganization.isEmpty {
+            let rosterMatches = recipients.filter { recipient in
+                normalizedName(recipient.fullName) == rowName &&
+                recipientHasOrganization(recipient, normalizedOrganization: rowOrganization) &&
+                emailsAreCompatible(recipient.email, rowEmail)
+            }
+            if rosterMatches.count == 1 {
+                return rosterMatches[0]
+            }
         }
-        let name = displayName.isEmpty ? [firstName, lastName].filter { !$0.isEmpty }.joined(separator: " ") : displayName
-        if !name.isEmpty {
-            keys.append("name:" + normalizedName(name))
+
+        if rowName.isEmpty && !rowOrganization.isEmpty {
+            let organizationMatches = recipients.filter { recipient in
+                normalizedName(recipient.fullName).isEmpty &&
+                recipientHasOrganization(recipient, normalizedOrganization: rowOrganization) &&
+                emailsAreCompatible(recipient.email, rowEmail)
+            }
+            if organizationMatches.count == 1 {
+                return organizationMatches[0]
+            }
         }
-        return keys
+
+        return nil
     }
 
-    private static func indexRecipient(_ recipient: Recipient, into index: inout [String: Recipient]) {
-        for key in recipientLookupKeys(
-            firstName: recipient.firstName,
-            lastName: recipient.lastName,
-            displayName: recipient.displayNameOverride,
-            email: recipient.email,
-            street1: recipient.street1,
-            street2: recipient.street2,
-            city: recipient.city,
-            state: recipient.state,
-            postalCode: recipient.postalCode
-        ) {
-            index[key] = recipient
+    private static func normalizedPersonName(firstName: String, lastName: String, displayName: String) -> String {
+        let name = displayName.isEmpty ? [firstName, lastName].filter { !$0.isEmpty }.joined(separator: " ") : displayName
+        return normalizedName(name)
+    }
+
+    private static func recipientHasOrganization(_ recipient: Recipient, normalizedOrganization: String) -> Bool {
+        (recipient.affiliations ?? []).contains { affiliation in
+            normalizedName(affiliation.organization?.name ?? "") == normalizedOrganization
         }
+    }
+
+    private static func emailsAreCompatible(_ recipientEmail: String, _ rowEmail: String) -> Bool {
+        let normalizedRecipientEmail = normalizedName(recipientEmail)
+        return normalizedRecipientEmail.isEmpty || rowEmail.isEmpty || normalizedRecipientEmail == rowEmail
     }
 
     private static func normalizedName(_ value: String) -> String {
