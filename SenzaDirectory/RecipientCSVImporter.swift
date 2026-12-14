@@ -365,8 +365,25 @@ enum RecipientCSVImporter {
             postalCode: postalCode
         )
 
-        // A matching name at a complete address is the strongest signal. In particular,
-        // it outranks a shared email address and permits corrections to a saved email.
+        func matchingEmailRecipient() -> Recipient? {
+            guard !rowEmail.isEmpty else { return nil }
+            let emailMatches = recipients.filter { recipient in
+                normalizedName(recipient.email) == rowEmail &&
+                (!namesConflict(recipient, rowNames: rowNames) || addressesMatch(recipient, rowAddressKey: rowAddressKey))
+            }
+            return emailMatches.count == 1 ? emailMatches[0] : nil
+        }
+
+        // An exact email outranks a display-label-only address match: household or
+        // institution addressee labels are weak enough that the same email elsewhere
+        // is more likely to identify the recipient.
+        if !rowHasPersonalName, let recipient = matchingEmailRecipient() {
+            return recipient
+        }
+
+        // A matching personal name at a complete address is the strongest signal.
+        // In particular, it outranks a shared email address and permits corrections
+        // to a saved email.
         if let rowAddressKey, !rowNames.isEmpty {
             let addressMatches = recipients.filter { recipient in
                 let matchesPersonalName = !recipientPersonalNameKeys(recipient).isDisjoint(with: rowNames)
@@ -386,16 +403,10 @@ enum RecipientCSVImporter {
             }
         }
 
-        // Email is strong, but not strong enough to override contradictory identity
-        // information (for example, a different person at a different mailing address).
-        if !rowEmail.isEmpty {
-            let emailMatches = recipients.filter { recipient in
-                normalizedName(recipient.email) == rowEmail &&
-                (!namesConflict(recipient, rowNames: rowNames) || addressesMatch(recipient, rowAddressKey: rowAddressKey))
-            }
-            if emailMatches.count == 1 {
-                return emailMatches[0]
-            }
+        // Email is strong, but not strong enough to override contradictory personal
+        // identity information (for example, a different person at a different address).
+        if rowHasPersonalName, let recipient = matchingEmailRecipient() {
+            return recipient
         }
 
         // Exact-name matching keeps repeated imports idempotent. Conflicting addresses

@@ -583,6 +583,52 @@ struct SenzaDirectoryTests {
         #expect(recipient.email == "alice@example.org")
     }
 
+    @Test func csvImportPrefersExactEmailOverSharedAddresseeAtRowAddress() throws {
+        let context = try makeTestContext()
+        let blankEmailAtAddress = Recipient(
+            displayNameOverride: "Smith Family",
+            street1: "100 Main St",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60601"
+        )
+        let otherEmailAtAddress = Recipient(
+            displayNameOverride: "Smith Family",
+            email: "alice@example.org",
+            street1: "100 Main St",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60601"
+        )
+        let exactEmailElsewhere = Recipient(
+            displayNameOverride: "Smith Family",
+            email: "bob@example.org",
+            street1: "200 Other Ave",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60602"
+        )
+        context.insert(blankEmailAtAddress)
+        context.insert(otherEmailAtAddress)
+        context.insert(exactEmailElsewhere)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        display_name,email,street1,city,state,postal_code
+        Smith Family,bob@example.org,100 Main St,Chicago,IL,60601
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let recipients = try context.fetch(FetchDescriptor<Recipient>())
+
+        #expect(summary.insertedRecipients == 0)
+        #expect(summary.updatedRecipients == 1)
+        #expect(recipients.count == 3)
+        #expect(blankEmailAtAddress.email == "")
+        #expect(otherEmailAtAddress.email == "alice@example.org")
+        #expect(exactEmailElsewhere.street1 == "100 Main St")
+    }
+
     @Test func csvImportTreatsAddresseeMatchingPersonalNameAsStrongIdentity() throws {
         let context = try makeTestContext()
         let recipient = Recipient(
