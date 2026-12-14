@@ -491,11 +491,16 @@ enum RecipientCSVImporter {
     }
 
     private static func recipientNameKeys(_ recipient: Recipient) -> Set<String> {
-        personNameKeys(
+        var keys = personNameKeys(
             firstName: recipient.firstName,
             lastName: recipient.lastName,
             displayName: recipient.displayNameOverride
         )
+        let normalizedDisplayName = normalizedName(recipient.displayNameOverride)
+        if !normalizedDisplayName.isEmpty {
+            keys.insert(normalizedDisplayName)
+        }
+        return keys
     }
 
     private static func addressesMatch(_ recipient: Recipient, rowAddressKey: String?) -> Bool {
