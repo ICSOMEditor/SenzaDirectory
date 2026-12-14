@@ -106,6 +106,9 @@ enum RecipientCSVParser {
             case ",":
                 endField()
                 index = nextIndex
+            case "\r\n":
+                endRow()
+                index = nextIndex
             case "\n":
                 endRow()
                 index = nextIndex

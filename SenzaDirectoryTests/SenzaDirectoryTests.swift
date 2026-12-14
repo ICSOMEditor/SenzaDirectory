@@ -202,6 +202,14 @@ struct SenzaDirectoryTests {
         #expect(table.rows[1].valuesByHeader["notes"] == "Chicago, IL")
     }
 
+    @Test func csvParserHandlesCRLFRowBreaks() throws {
+        let table = try RecipientCSVParser.parse("first_name,last_name\r\nJane,Doe\r\nPat,Smith\r\n")
+
+        #expect(table.rows.count == 2)
+        #expect(table.rows[0].valuesByHeader["last_name"] == "Doe")
+        #expect(table.rows[1].valuesByHeader["first_name"] == "Pat")
+    }
+
     @Test func csvImportCreatesRecipientOrganizationAndPrimaryAffiliation() throws {
         let context = try makeTestContext()
         let table = try RecipientCSVParser.parse("""
