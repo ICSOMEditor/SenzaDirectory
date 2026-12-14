@@ -355,7 +355,7 @@ enum RecipientCSVImporter {
     ) -> Recipient? {
         let rowEmail = normalizedName(email)
         let rowNames = personNameKeys(firstName: firstName, lastName: lastName, displayName: displayName)
-        let rowHasPersonalName = !normalizedName([firstName, lastName].filter { !$0.isEmpty }.joined(separator: " ")).isEmpty
+        let rowHasCompletePersonalName = hasCompletePersonalName(firstName: firstName, lastName: lastName)
         let rowOrganization = normalizedName(organizationName)
         let rowAddressKey = completeAddressKey(
             street1: street1,
@@ -377,7 +377,7 @@ enum RecipientCSVImporter {
         // An exact email outranks a display-label-only address match: household or
         // institution addressee labels are weak enough that the same email elsewhere
         // is more likely to identify the recipient.
-        if !rowHasPersonalName, let recipient = matchingEmailRecipient() {
+        if !rowHasCompletePersonalName, let recipient = matchingEmailRecipient() {
             return recipient
         }
 
@@ -386,11 +386,12 @@ enum RecipientCSVImporter {
         // to a saved email.
         if let rowAddressKey, !rowNames.isEmpty {
             let addressMatches = recipients.filter { recipient in
-                let matchesPersonalName = !recipientPersonalNameKeys(recipient).isDisjoint(with: rowNames)
+                let matchesPersonalName = hasCompletePersonalName(firstName: recipient.firstName, lastName: recipient.lastName) &&
+                    !recipientPersonalNameKeys(recipient).isDisjoint(with: rowNames)
                 return recipient.hasMailingAddress &&
                 recipient.normalizedAddressKey == rowAddressKey &&
                 !recipientNameKeys(recipient).isDisjoint(with: rowNames) &&
-                (rowHasPersonalName || matchesPersonalName || emailsAreCompatible(recipient.email, rowEmail))
+                (matchesPersonalName || emailsAreCompatible(recipient.email, rowEmail))
             }
             if addressMatches.count == 1 {
                 return addressMatches[0]
@@ -405,7 +406,7 @@ enum RecipientCSVImporter {
 
         // Email is strong, but not strong enough to override contradictory personal
         // identity information (for example, a different person at a different address).
-        if rowHasPersonalName, let recipient = matchingEmailRecipient() {
+        if rowHasCompletePersonalName, let recipient = matchingEmailRecipient() {
             return recipient
         }
 
@@ -493,6 +494,10 @@ enum RecipientCSVImporter {
             state: state,
             postalCode: postalCode
         )
+    }
+
+    private static func hasCompletePersonalName(firstName: String, lastName: String) -> Bool {
+        !normalizedName(firstName).isEmpty && !normalizedName(lastName).isEmpty
     }
 
     private static func personalNameKeys(firstName: String, lastName: String) -> Set<String> {
