@@ -166,21 +166,29 @@ enum RecipientCSVImporter {
         issues: inout [CSVImportIssue]
     ) {
         if let firstNameField {
-            recipient.firstName = firstNameField.value.isEmpty ? splitFirstName : firstNameField.value
+            if !firstNameField.value.isEmpty {
+                recipient.firstName = firstNameField.value
+            } else if recipient.firstName.isEmpty {
+                recipient.firstName = splitFirstName
+            }
         } else if recipient.firstName.isEmpty {
             recipient.firstName = splitFirstName
         }
 
         if let lastNameField {
-            recipient.lastName = lastNameField.value.isEmpty ? splitLastName : lastNameField.value
+            if !lastNameField.value.isEmpty {
+                recipient.lastName = lastNameField.value
+            } else if recipient.lastName.isEmpty {
+                recipient.lastName = splitLastName
+            }
         } else if recipient.lastName.isEmpty {
             recipient.lastName = splitLastName
         }
 
-        if let displayNameField {
+        if let displayNameField, !displayNameField.value.isEmpty {
             recipient.displayNameOverride = displayNameField.value
         }
-        if let emailField {
+        if let emailField, !emailField.value.isEmpty {
             recipient.email = emailField.value
         }
 
@@ -191,11 +199,11 @@ enum RecipientCSVImporter {
         let postalCodeField = field(in: row, aliases: postalCodeAliases)
         if street1Field != nil || street2Field != nil || cityField != nil || stateField != nil || postalCodeField != nil {
             recipient.updateAddress(
-                street1: street1Field?.value ?? recipient.street1,
-                street2: street2Field?.value ?? recipient.street2,
-                city: cityField?.value ?? recipient.city,
-                state: stateField?.value ?? recipient.state,
-                postalCode: postalCodeField?.value ?? recipient.postalCode
+                street1: importedText(street1Field, fallback: recipient.street1),
+                street2: importedText(street2Field, fallback: recipient.street2),
+                city: importedText(cityField, fallback: recipient.city),
+                state: importedText(stateField, fallback: recipient.state),
+                postalCode: importedText(postalCodeField, fallback: recipient.postalCode)
             )
         }
 
@@ -215,13 +223,20 @@ enum RecipientCSVImporter {
             }
         }
 
-        if let removedField = field(in: row, aliases: removedAliases) {
+        if let removedField = field(in: row, aliases: removedAliases), !removedField.value.isEmpty {
             recipient.removedInIssue = removedField.value
         }
-        if let notesField = field(in: row, aliases: notesAliases) {
+        if let notesField = field(in: row, aliases: notesAliases), !notesField.value.isEmpty {
             recipient.notes = notesField.value
         }
         recipient.updatedAt = Date()
+    }
+
+    private static func importedText(_ field: CSVField?, fallback: String) -> String {
+        guard let field, !field.value.isEmpty else {
+            return fallback
+        }
+        return field.value
     }
 
     private static func applyAffiliation(
@@ -238,13 +253,14 @@ enum RecipientCSVImporter {
 
         var affiliation = (recipient.affiliations ?? []).first { $0.organization === organization }
         if affiliation == nil {
-            let newAffiliation = Affiliation(recipient: recipient, organization: organization)
-            context.insert(newAffiliation)
+            let newAffiliation = Affiliation(organization: organization)
             if recipient.affiliations == nil {
                 recipient.affiliations = [newAffiliation]
             } else {
                 recipient.affiliations?.append(newAffiliation)
             }
+            newAffiliation.recipient = recipient
+            context.insert(newAffiliation)
             affiliation = newAffiliation
         }
 
@@ -394,6 +410,15 @@ enum RecipientCSVImporter {
             let organizationRecipients = recipients.filter { recipient in
                 recipientNameKeys(recipient).isEmpty &&
                 recipientHasOrganization(recipient, normalizedOrganization: rowOrganization) &&
+                !addressesConflict(
+                    recipient,
+                    rowAddressKey: rowAddressKey,
+                    street1: street1,
+                    street2: street2,
+                    city: city,
+                    state: state,
+                    postalCode: postalCode
+                ) &&
                 emailsAreCompatible(recipient.email, rowEmail)
             }
 

@@ -88,17 +88,17 @@ struct RecipientDetailView: View {
     private func addAffiliation() {
         let organization = Organization(name: "New Organization", kind: .other)
         let affiliation = Affiliation(
-            recipient: recipient,
             organization: organization,
             isPrimary: recipient.affiliations?.isEmpty != false
         )
-        modelContext.insert(organization)
-        modelContext.insert(affiliation)
         if recipient.affiliations == nil {
             recipient.affiliations = [affiliation]
         } else {
             recipient.affiliations?.append(affiliation)
         }
+        affiliation.recipient = recipient
+        modelContext.insert(organization)
+        modelContext.insert(affiliation)
     }
 
     private var postalCodeBinding: Binding<String> {

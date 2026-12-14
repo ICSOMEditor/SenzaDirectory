@@ -425,6 +425,64 @@ struct SenzaDirectoryTests {
         #expect(recipient.displayNameOverride == "Dr. Jane Doe")
     }
 
+    @Test func csvImportDoesNotMergeOrganizationBranchesWithDifferentPartialAddresses() throws {
+        let context = try makeTestContext()
+        let organization = Organization(name: "Example Library", kind: .institution)
+        let existing = Recipient(
+            street1: "100 Main St",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60601"
+        )
+        let affiliation = Affiliation(recipient: existing, organization: organization, isPrimary: true)
+        context.insert(organization)
+        context.insert(existing)
+        context.insert(affiliation)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        organization,street1,city,state
+        Example Library,200 Branch Ave,Chicago,IL
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let recipients = try context.fetch(FetchDescriptor<Recipient>())
+
+        #expect(summary.insertedRecipients == 1)
+        #expect(recipients.count == 2)
+        #expect(existing.street1 == "100 Main St")
+    }
+
+    @Test func blankCSVAddressCellsDoNotEraseExistingAddress() throws {
+        let context = try makeTestContext()
+        let organization = Organization(name: "Example Library", kind: .institution)
+        let recipient = Recipient(
+            street1: "100 Main St",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60601"
+        )
+        let affiliation = Affiliation(recipient: recipient, organization: organization, isPrimary: true)
+        context.insert(organization)
+        context.insert(recipient)
+        context.insert(affiliation)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        organization,street1,city,state,postal_code
+        Example Library,,,,
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+
+        #expect(summary.updatedRecipients == 1)
+        #expect(recipient.street1 == "100 Main St")
+        #expect(recipient.city == "Chicago")
+        #expect(recipient.state == "IL")
+        #expect(recipient.postalCode == "60601")
+        #expect(recipient.isEligibleForMailing == true)
+    }
+
     @Test func csvImportDoesNotMergeNamesakesWithConflictingPartialAddresses() throws {
         let context = try makeTestContext()
         let existing = Recipient(
