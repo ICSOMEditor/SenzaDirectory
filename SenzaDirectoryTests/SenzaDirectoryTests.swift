@@ -292,6 +292,139 @@ struct SenzaDirectoryTests {
         #expect(importedNewOccupant)
     }
 
+    @Test func csvImportPrefersMatchingNameAndAddressOverSharedEmail() throws {
+        let context = try makeTestContext()
+        let alice = Recipient(
+            firstName: "Alice",
+            lastName: "Smith",
+            email: "shared@example.org",
+            street1: "100 Alice Ave",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60601"
+        )
+        let bob = Recipient(
+            firstName: "Bob",
+            lastName: "Smith",
+            street1: "200 Bob Ave",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60602"
+        )
+        context.insert(alice)
+        context.insert(bob)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        first_name,last_name,email,street1,city,state,postal_code
+        Bob,Smith,shared@example.org,200 Bob Ave,Chicago,IL,60602
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+
+        #expect(summary.updatedRecipients == 1)
+        #expect(alice.firstName == "Alice")
+        #expect(alice.street1 == "100 Alice Ave")
+        #expect(bob.email == "shared@example.org")
+    }
+
+    @Test func csvImportPreservesDistinctOrganizationMailingLocations() throws {
+        let context = try makeTestContext()
+        let organization = Organization(name: "Example Library", kind: .institution)
+        let firstLocation = Recipient(
+            street1: "100 Main St",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60601"
+        )
+        let affiliation = Affiliation(recipient: firstLocation, organization: organization, isPrimary: true)
+        context.insert(organization)
+        context.insert(firstLocation)
+        context.insert(affiliation)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        organization,street1,city,state,postal_code
+        Example Library,200 Branch Ave,Chicago,IL,60602
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let recipients = try context.fetch(FetchDescriptor<Recipient>())
+
+        #expect(summary.insertedRecipients == 1)
+        #expect(recipients.count == 2)
+        #expect(firstLocation.street1 == "100 Main St")
+    }
+
+    @Test func repeatedNameOnlyCSVImportDoesNotDuplicateRecipients() throws {
+        let context = try makeTestContext()
+        let table = try RecipientCSVParser.parse("""
+        first_name,last_name
+        Jane,Doe
+        """)
+
+        _ = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let secondSummary = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let recipients = try context.fetch(FetchDescriptor<Recipient>())
+
+        #expect(secondSummary.insertedRecipients == 0)
+        #expect(secondSummary.updatedRecipients == 1)
+        #expect(recipients.count == 1)
+    }
+
+    @Test func csvImportAppliesEmailCorrectionWhenNameAndAddressMatch() throws {
+        let context = try makeTestContext()
+        let recipient = Recipient(
+            firstName: "Jane",
+            lastName: "Doe",
+            email: "old@example.org",
+            street1: "100 Main St",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60601"
+        )
+        context.insert(recipient)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        first_name,last_name,email,street1,city,state,postal_code
+        Jane,Doe,new@example.org,100 Main St,Chicago,IL,60601
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let recipients = try context.fetch(FetchDescriptor<Recipient>())
+
+        #expect(summary.updatedRecipients == 1)
+        #expect(recipients.count == 1)
+        #expect(recipient.email == "new@example.org")
+    }
+
+    @Test func csvImportUpdatesDisplayNameWhenSplitNameAndAddressMatch() throws {
+        let context = try makeTestContext()
+        let recipient = Recipient(
+            firstName: "Jane",
+            lastName: "Doe",
+            street1: "100 Main St",
+            city: "Chicago",
+            state: "IL",
+            postalCode: "60601"
+        )
+        context.insert(recipient)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        first_name,last_name,display_name,street1,city,state,postal_code
+        Jane,Doe,Dr. Jane Doe,100 Main St,Chicago,IL,60601
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let recipients = try context.fetch(FetchDescriptor<Recipient>())
+
+        #expect(summary.updatedRecipients == 1)
+        #expect(recipients.count == 1)
+        #expect(recipient.displayNameOverride == "Dr. Jane Doe")
+    }
+
     @Test func csvImportUsesFullNameWhenSplitNameColumnsAreBlank() throws {
         let context = try makeTestContext()
         let recipient = Recipient(firstName: "Jane", lastName: "Doe", email: "jane@example.org")

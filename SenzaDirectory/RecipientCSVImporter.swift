@@ -325,58 +325,151 @@ enum RecipientCSVImporter {
         organizationName: String
     ) -> Recipient? {
         let rowEmail = normalizedName(email)
-        let rowName = normalizedPersonName(firstName: firstName, lastName: lastName, displayName: displayName)
+        let rowNames = personNameKeys(firstName: firstName, lastName: lastName, displayName: displayName)
         let rowOrganization = normalizedName(organizationName)
+        let rowAddressKey = completeAddressKey(
+            street1: street1,
+            street2: street2,
+            city: city,
+            state: state,
+            postalCode: postalCode
+        )
 
-        if !rowEmail.isEmpty {
-            let emailMatches = recipients.filter { normalizedName($0.email) == rowEmail }
-            if emailMatches.count == 1 {
-                return emailMatches[0]
-            }
-            if !rowName.isEmpty {
-                let namedMatches = emailMatches.filter { normalizedName($0.fullName) == rowName }
-                if namedMatches.count == 1 {
-                    return namedMatches[0]
-                }
-            }
-        }
-
-        if !rowName.isEmpty && !street1.isEmpty && !city.isEmpty && !state.isEmpty && !postalCode.isEmpty {
-            let rowAddressKey = AddressNormalization.normalizedAddressKey(
-                street1: street1,
-                street2: street2,
-                city: city,
-                state: state,
-                postalCode: postalCode
-            )
+        // A matching name at a complete address is the strongest signal. In particular,
+        // it outranks a shared email address and permits corrections to a saved email.
+        if let rowAddressKey, !rowNames.isEmpty {
             let addressMatches = recipients.filter { recipient in
                 recipient.hasMailingAddress &&
                 recipient.normalizedAddressKey == rowAddressKey &&
-                normalizedName(recipient.fullName) == rowName &&
-                emailsAreCompatible(recipient.email, rowEmail)
+                !recipientNameKeys(recipient).isDisjoint(with: rowNames)
             }
             if addressMatches.count == 1 {
                 return addressMatches[0]
             }
+            if addressMatches.count > 1 && !rowEmail.isEmpty {
+                let emailMatches = addressMatches.filter { normalizedName($0.email) == rowEmail }
+                if emailMatches.count == 1 {
+                    return emailMatches[0]
+                }
+            }
         }
 
-        if rowName.isEmpty && !rowOrganization.isEmpty {
-            let organizationMatches = recipients.filter { recipient in
-                normalizedName(recipient.fullName).isEmpty &&
+        // Email is strong, but not strong enough to override contradictory identity
+        // information (for example, a different person at a different mailing address).
+        if !rowEmail.isEmpty {
+            let emailMatches = recipients.filter { recipient in
+                normalizedName(recipient.email) == rowEmail &&
+                (!namesConflict(recipient, rowNames: rowNames) || addressesMatch(recipient, rowAddressKey: rowAddressKey))
+            }
+            if emailMatches.count == 1 {
+                return emailMatches[0]
+            }
+        }
+
+        // Exact-name matching keeps repeated imports idempotent. Conflicting addresses
+        // or emails prevent the match; when no distinguishing information exists, a
+        // single exact-name recipient is the least surprising upsert target.
+        if !rowNames.isEmpty {
+            let nameMatches = recipients.filter { recipient in
+                !recipientNameKeys(recipient).isDisjoint(with: rowNames) &&
+                !addressesConflict(recipient, rowAddressKey: rowAddressKey) &&
+                emailsAreCompatible(recipient.email, rowEmail)
+            }
+            if nameMatches.count == 1 {
+                return nameMatches[0]
+            }
+        }
+
+        // Organization-only rows need the organization plus compatible location data;
+        // otherwise separate branches or offices would silently overwrite one another.
+        if rowNames.isEmpty && !rowOrganization.isEmpty {
+            let organizationRecipients = recipients.filter { recipient in
+                recipientNameKeys(recipient).isEmpty &&
                 recipientHasOrganization(recipient, normalizedOrganization: rowOrganization) &&
                 emailsAreCompatible(recipient.email, rowEmail)
             }
-            if organizationMatches.count == 1 {
-                return organizationMatches[0]
+
+            if let rowAddressKey {
+                let exactAddressMatches = organizationRecipients.filter {
+                    $0.hasMailingAddress && $0.normalizedAddressKey == rowAddressKey
+                }
+                if exactAddressMatches.count == 1 {
+                    return exactAddressMatches[0]
+                }
+                if exactAddressMatches.isEmpty {
+                    let blankAddressMatches = organizationRecipients.filter { !$0.hasMailingAddress }
+                    if blankAddressMatches.count == 1 {
+                        return blankAddressMatches[0]
+                    }
+                }
+            } else {
+                let blankAddressMatches = organizationRecipients.filter { !$0.hasMailingAddress }
+                if blankAddressMatches.count == 1 {
+                    return blankAddressMatches[0]
+                }
             }
         }
 
         return nil
     }
 
-    private static func normalizedPersonName(firstName: String, lastName: String, displayName: String) -> String {
-        let name = displayName.isEmpty ? [firstName, lastName].filter { !$0.isEmpty }.joined(separator: " ") : displayName
-        return normalizedName(name)
+    private static func completeAddressKey(
+        street1: String,
+        street2: String,
+        city: String,
+        state: String,
+        postalCode: String
+    ) -> String? {
+        guard !street1.isEmpty && !city.isEmpty && !state.isEmpty && !postalCode.isEmpty else {
+            return nil
+        }
+        return AddressNormalization.normalizedAddressKey(
+            street1: street1,
+            street2: street2,
+            city: city,
+            state: state,
+            postalCode: postalCode
+        )
+    }
+
+    private static func personNameKeys(firstName: String, lastName: String, displayName: String) -> Set<String> {
+        var names = Set<String>()
+        let splitName = normalizedName([firstName, lastName].filter { !$0.isEmpty }.joined(separator: " "))
+        if !splitName.isEmpty {
+            names.insert(splitName)
+        }
+        let normalizedDisplayName = normalizedName(displayName)
+        if !normalizedDisplayName.isEmpty {
+            names.insert(normalizedDisplayName)
+        }
+        return names
+    }
+
+    private static func recipientNameKeys(_ recipient: Recipient) -> Set<String> {
+        personNameKeys(
+            firstName: recipient.firstName,
+            lastName: recipient.lastName,
+            displayName: recipient.displayNameOverride
+        )
+    }
+
+    private static func addressesMatch(_ recipient: Recipient, rowAddressKey: String?) -> Bool {
+        guard let rowAddressKey, recipient.hasMailingAddress else {
+            return false
+        }
+        return recipient.normalizedAddressKey == rowAddressKey
+    }
+
+    private static func addressesConflict(_ recipient: Recipient, rowAddressKey: String?) -> Bool {
+        guard let rowAddressKey, recipient.hasMailingAddress else {
+            return false
+        }
+        return recipient.normalizedAddressKey != rowAddressKey
+    }
+
+    private static func namesConflict(_ recipient: Recipient, rowNames: Set<String>) -> Bool {
+        let recipientNames = recipientNameKeys(recipient)
+        return !rowNames.isEmpty && !recipientNames.isEmpty && recipientNames.isDisjoint(with: rowNames)
     }
 
     private static func recipientHasOrganization(_ recipient: Recipient, normalizedOrganization: String) -> Bool {
