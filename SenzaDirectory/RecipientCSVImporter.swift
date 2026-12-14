@@ -77,11 +77,14 @@ enum RecipientCSVImporter {
 
             var firstName = firstNameField?.value ?? ""
             var lastName = lastNameField?.value ?? ""
-            let usesFullName = firstName.isEmpty && lastName.isEmpty && !(fullNameField?.value ?? "").isEmpty
-            if usesFullName, let fullName = fullNameField?.value {
+            var usesFullName = false
+            if firstName.isEmpty && lastName.isEmpty, let fullName = fullNameField?.value, !fullName.isEmpty {
                 let split = splitFullName(fullName)
-                firstName = split.first
-                lastName = split.last
+                if !split.first.isEmpty || !split.last.isEmpty {
+                    firstName = split.first
+                    lastName = split.last
+                    usesFullName = true
+                }
             }
 
             let hasIdentity = !firstName.isEmpty || !lastName.isEmpty ||

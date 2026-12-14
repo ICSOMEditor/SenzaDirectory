@@ -629,6 +629,24 @@ struct SenzaDirectoryTests {
         #expect(recipient.lastName == "Doe")
     }
 
+    @Test func csvImportIgnoresMalformedEmptyFullName() throws {
+        let context = try makeTestContext()
+        let recipient = Recipient(firstName: "Jane", lastName: "Smith", email: "jane@example.org")
+        context.insert(recipient)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        full_name,email,organization
+        ",",jane@example.org,Example Orchestra
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+
+        #expect(summary.updatedRecipients == 1)
+        #expect(recipient.firstName == "Jane")
+        #expect(recipient.lastName == "Smith")
+    }
+
     @Test func csvImportUpdatesExistingRecipientInsteadOfDuplicatingMatchingAddress() throws {
         let context = try makeTestContext()
         let recipient = Recipient(
