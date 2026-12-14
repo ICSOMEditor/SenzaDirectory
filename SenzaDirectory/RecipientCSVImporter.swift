@@ -170,13 +170,13 @@ enum RecipientCSVImporter {
         issues: inout [CSVImportIssue]
     ) {
         if let firstNameField {
-            recipient.firstName = firstNameField.value
+            recipient.firstName = firstNameField.value.isEmpty ? splitFirstName : firstNameField.value
         } else if recipient.firstName.isEmpty {
             recipient.firstName = splitFirstName
         }
 
         if let lastNameField {
-            recipient.lastName = lastNameField.value
+            recipient.lastName = lastNameField.value.isEmpty ? splitLastName : lastNameField.value
         } else if recipient.lastName.isEmpty {
             recipient.lastName = splitLastName
         }

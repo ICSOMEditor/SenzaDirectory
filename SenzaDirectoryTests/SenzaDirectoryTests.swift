@@ -232,6 +232,24 @@ struct SenzaDirectoryTests {
         #expect(recipients[0].isEligibleForMailing == true)
     }
 
+    @Test func csvImportUsesFullNameWhenSplitNameColumnsAreBlank() throws {
+        let context = try makeTestContext()
+        let recipient = Recipient(firstName: "Jane", lastName: "Doe", email: "jane@example.org")
+        context.insert(recipient)
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        first_name,last_name,full_name,email
+        ,,Jane Doe,jane@example.org
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+
+        #expect(summary.updatedRecipients == 1)
+        #expect(recipient.firstName == "Jane")
+        #expect(recipient.lastName == "Doe")
+    }
+
     @Test func csvImportUpdatesExistingRecipientInsteadOfDuplicatingMatchingAddress() throws {
         let context = try makeTestContext()
         let recipient = Recipient(
