@@ -22,7 +22,7 @@ struct ContentView: View {
             .navigationTitle("Directory")
             .searchable(text: $searchText, prompt: "Search recipients")
 #if os(macOS)
-            .navigationSplitViewColumnWidth(min: 240, ideal: 300)
+            .navigationSplitViewColumnWidth(min: 520, ideal: 680)
 #endif
             .toolbar {
 #if os(iOS)
