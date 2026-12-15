@@ -104,9 +104,9 @@ struct ContentView: View {
 
     private var recipientTable: some View {
         Table(sortedRecipients, selection: $selectedRecipientID, sortOrder: $sortOrder) {
-            TableColumn("Name", value: \.fullName) { recipient in
+            TableColumn("Name", value: \.primaryDisplayName) { recipient in
                 HStack(spacing: 6) {
-                    Text(recipient.fullName.isEmpty ? recipient.mailingCompany : recipient.fullName)
+                    Text(recipient.primaryDisplayName)
                     if !recipient.isEligibleForMailing {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
