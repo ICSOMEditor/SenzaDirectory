@@ -4,25 +4,21 @@ import UniformTypeIdentifiers
 
 struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
+#if !os(macOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+#endif
     @Query(sort: [SortDescriptor(\Recipient.lastName), SortDescriptor(\Recipient.firstName)])
     private var recipients: [Recipient]
 
     @State private var selectedRecipientID: PersistentIdentifier?
     @State private var searchText = ""
+    @State private var sortOrder = [KeyPathComparator(\Recipient.lastName), KeyPathComparator(\Recipient.firstName)]
     @State private var isImportingCSV = false
     @State private var importMessage: String?
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $selectedRecipientID) {
-                ForEach(filteredRecipients) { recipient in
-                    NavigationLink(value: recipient.persistentModelID) {
-                        RecipientRow(recipient: recipient)
-                    }
-                    .tag(recipient.persistentModelID)
-                }
-                .onDelete(perform: deleteRecipients)
-            }
+            recipientBrowser
             .navigationTitle("Directory")
             .searchable(text: $searchText, prompt: "Search recipients")
 #if os(macOS)
@@ -73,6 +69,62 @@ struct ContentView: View {
         } message: {
             Text(importMessage ?? "")
         }
+    }
+
+    @ViewBuilder
+    private var recipientBrowser: some View {
+        if usesTable {
+            recipientTable
+        } else {
+            recipientList
+        }
+    }
+
+    private var usesTable: Bool {
+#if os(macOS)
+        true
+#else
+        horizontalSizeClass == .regular
+#endif
+    }
+
+    private var recipientList: some View {
+        List(selection: $selectedRecipientID) {
+            ForEach(filteredRecipients) { recipient in
+                NavigationLink(value: recipient.persistentModelID) {
+                    RecipientRow(recipient: recipient)
+                }
+                .tag(recipient.persistentModelID)
+            }
+            .onDelete(perform: deleteRecipients)
+        }
+    }
+
+    private var recipientTable: some View {
+        Table(sortedRecipients, selection: $selectedRecipientID, sortOrder: $sortOrder) {
+            TableColumn("Name", value: \.fullName) { recipient in
+                HStack(spacing: 6) {
+                    Text(recipient.fullName.isEmpty ? recipient.mailingCompany : recipient.fullName)
+                    if !recipient.isEligibleForMailing {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .accessibilityLabel("Not eligible for mailing")
+                    }
+                }
+            }
+            TableColumn("Organization", value: \.mailingCompany)
+            TableColumn("Email", value: \.email)
+            TableColumn("City", value: \.city)
+            TableColumn("State", value: \.state)
+            TableColumn("Mailing") { recipient in
+                Text(recipient.isEligibleForMailing ? "Eligible" : "Review")
+                    .foregroundStyle(recipient.isEligibleForMailing ? .secondary : .orange)
+            }
+        }
+    }
+
+    private var sortedRecipients: [Recipient] {
+        filteredRecipients.sorted(using: sortOrder)
     }
 
     private var filteredRecipients: [Recipient] {
