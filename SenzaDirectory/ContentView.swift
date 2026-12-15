@@ -128,8 +128,12 @@ struct ContentView: View {
             }
             TableColumn("ZIP", value: \.postalCode) { recipient in
 #if os(macOS)
-                TextField("ZIP/postal code", text: postalCodeBinding(for: recipient))
-                    .textFieldStyle(.plain)
+                InlineEditableTextCell(
+                    label: "ZIP/postal code",
+                    text: postalCodeBinding(for: recipient),
+                    isSelected: selectedRecipientID == recipient.persistentModelID,
+                    select: { selectedRecipientID = recipient.persistentModelID }
+                )
 #else
                 Text(recipient.postalCode)
 #endif
@@ -157,8 +161,12 @@ struct ContentView: View {
         keyPath: ReferenceWritableKeyPath<Recipient, String>
     ) -> some View {
 #if os(macOS)
-        TextField(label, text: recipientTextBinding(for: recipient, keyPath: keyPath))
-            .textFieldStyle(.plain)
+        InlineEditableTextCell(
+            label: label,
+            text: recipientTextBinding(for: recipient, keyPath: keyPath),
+            isSelected: selectedRecipientID == recipient.persistentModelID,
+            select: { selectedRecipientID = recipient.persistentModelID }
+        )
 #else
         Text(recipient[keyPath: keyPath])
 #endif
@@ -256,6 +264,35 @@ struct ContentView: View {
         let table = try RecipientCSVParser.parse(text)
         let summary = try RecipientCSVImporter.importRows(table.rows, into: modelContext)
         importMessage = summary.displayMessage
+    }
+}
+
+private struct InlineEditableTextCell: View {
+    let label: String
+    let text: Binding<String>
+    let isSelected: Bool
+    let select: () -> Void
+
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        ZStack {
+            TextField(label, text: text)
+                .textFieldStyle(.plain)
+                .focused($isFocused)
+
+            if !isSelected {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        select()
+                        DispatchQueue.main.async {
+                            isFocused = true
+                        }
+                    }
+                    .accessibilityLabel("Edit \(label)")
+            }
+        }
     }
 }
 
