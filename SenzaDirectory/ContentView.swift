@@ -135,8 +135,13 @@ struct ContentView: View {
 #endif
             }
             TableColumn("Mailing") { recipient in
-                Text(recipient.isEligibleForMailing ? "Eligible" : "Review")
-                    .foregroundStyle(recipient.isEligibleForMailing ? .secondary : .orange)
+                if recipient.isEligibleForMailing {
+                    Text("Eligible")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Review")
+                        .foregroundStyle(.orange)
+                }
             }
         } rows: {
             ForEach(sortedRecipients) { recipient in
