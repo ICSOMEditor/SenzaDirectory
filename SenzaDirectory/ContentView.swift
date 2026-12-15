@@ -22,7 +22,7 @@ struct ContentView: View {
             .navigationTitle("Directory")
             .searchable(text: $searchText, prompt: "Search recipients")
 #if os(macOS)
-            .navigationSplitViewColumnWidth(min: 520, ideal: 680)
+            .navigationSplitViewColumnWidth(min: 680, ideal: 900)
 #endif
             .toolbar {
 #if os(iOS)
@@ -104,20 +104,36 @@ struct ContentView: View {
 
     private var recipientTable: some View {
         Table(of: Recipient.self, selection: $selectedRecipientID, sortOrder: $sortOrder) {
-            TableColumn("Name", value: \.primaryDisplayName) { recipient in
-                HStack(spacing: 6) {
-                    Text(recipient.primaryDisplayName)
-                    if !recipient.isEligibleForMailing {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                            .accessibilityLabel("Not eligible for mailing")
-                    }
-                }
+            TableColumn("First", value: \.firstName) { recipient in
+                editableTextField("First name", recipient: recipient, keyPath: \.firstName)
             }
-            TableColumn("Organization", value: \.mailingCompany)
-            TableColumn("Email", value: \.email)
-            TableColumn("City", value: \.city)
-            TableColumn("State", value: \.state)
+            TableColumn("Last", value: \.lastName) { recipient in
+                editableTextField("Last name", recipient: recipient, keyPath: \.lastName)
+            }
+            TableColumn("Addressee", value: \.displayNameOverride) { recipient in
+                editableTextField("Display name override", recipient: recipient, keyPath: \.displayNameOverride)
+            }
+            TableColumn("Organization", value: \.mailingCompany) { recipient in
+                Text(recipient.mailingCompany)
+                    .foregroundStyle(.secondary)
+            }
+            TableColumn("Email", value: \.email) { recipient in
+                editableTextField("Email", recipient: recipient, keyPath: \.email)
+            }
+            TableColumn("City", value: \.city) { recipient in
+                editableTextField("City", recipient: recipient, keyPath: \.city)
+            }
+            TableColumn("State", value: \.state) { recipient in
+                editableTextField("State", recipient: recipient, keyPath: \.state)
+            }
+            TableColumn("ZIP", value: \.postalCode) { recipient in
+#if os(macOS)
+                TextField("ZIP/postal code", text: postalCodeBinding(for: recipient))
+                    .textFieldStyle(.plain)
+#else
+                Text(recipient.postalCode)
+#endif
+            }
             TableColumn("Mailing") { recipient in
                 Text(recipient.isEligibleForMailing ? "Eligible" : "Review")
                     .foregroundStyle(recipient.isEligibleForMailing ? .secondary : .orange)
@@ -127,6 +143,43 @@ struct ContentView: View {
                 TableRow(recipient)
             }
         }
+    }
+
+    @ViewBuilder
+    private func editableTextField(
+        _ label: String,
+        recipient: Recipient,
+        keyPath: ReferenceWritableKeyPath<Recipient, String>
+    ) -> some View {
+#if os(macOS)
+        TextField(label, text: recipientTextBinding(for: recipient, keyPath: keyPath))
+            .textFieldStyle(.plain)
+#else
+        Text(recipient[keyPath: keyPath])
+#endif
+    }
+
+    private func recipientTextBinding(
+        for recipient: Recipient,
+        keyPath: ReferenceWritableKeyPath<Recipient, String>
+    ) -> Binding<String> {
+        Binding(
+            get: { recipient[keyPath: keyPath] },
+            set: { newValue in
+                recipient[keyPath: keyPath] = newValue
+                recipient.updatedAt = Date()
+            }
+        )
+    }
+
+    private func postalCodeBinding(for recipient: Recipient) -> Binding<String> {
+        Binding(
+            get: { recipient.postalCode },
+            set: { newValue in
+                recipient.postalCode = AddressNormalization.normalizePostalCode(newValue)
+                recipient.updatedAt = Date()
+            }
+        )
     }
 
     private var sortedRecipients: [Recipient] {
