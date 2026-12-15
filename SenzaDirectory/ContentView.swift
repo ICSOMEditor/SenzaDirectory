@@ -16,8 +16,10 @@ struct ContentView: View {
         NavigationSplitView {
             List(selection: $selectedRecipientID) {
                 ForEach(filteredRecipients) { recipient in
-                    RecipientRow(recipient: recipient)
-                        .tag(recipient.persistentModelID)
+                    NavigationLink(value: recipient.persistentModelID) {
+                        RecipientRow(recipient: recipient)
+                    }
+                    .tag(recipient.persistentModelID)
                 }
                 .onDelete(perform: deleteRecipients)
             }
