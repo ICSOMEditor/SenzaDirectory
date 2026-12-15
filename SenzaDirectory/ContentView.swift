@@ -103,7 +103,7 @@ struct ContentView: View {
     }
 
     private var recipientTable: some View {
-        Table(sortedRecipients, selection: $selectedRecipientID, sortOrder: $sortOrder) {
+        Table(of: Recipient.self, selection: $selectedRecipientID, sortOrder: $sortOrder) {
             TableColumn("Name", value: \.primaryDisplayName) { recipient in
                 HStack(spacing: 6) {
                     Text(recipient.primaryDisplayName)
@@ -121,6 +121,10 @@ struct ContentView: View {
             TableColumn("Mailing") { recipient in
                 Text(recipient.isEligibleForMailing ? "Eligible" : "Review")
                     .foregroundStyle(recipient.isEligibleForMailing ? .secondary : .orange)
+            }
+        } rows: {
+            ForEach(sortedRecipients) { recipient in
+                TableRow(recipient)
             }
         }
     }
