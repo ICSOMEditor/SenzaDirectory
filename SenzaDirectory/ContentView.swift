@@ -16,18 +16,13 @@ struct ContentView: View {
         NavigationSplitView {
             List(selection: $selectedRecipientID) {
                 ForEach(filteredRecipients) { recipient in
-                    NavigationLink(value: recipient.persistentModelID) {
-                        RecipientRow(recipient: recipient)
-                    }
-                    .tag(recipient.persistentModelID)
+                    RecipientRow(recipient: recipient)
+                        .tag(recipient.persistentModelID)
                 }
                 .onDelete(perform: deleteRecipients)
             }
             .navigationTitle("Directory")
             .searchable(text: $searchText, prompt: "Search recipients")
-            .navigationDestination(for: PersistentIdentifier.self) { recipientID in
-                RecipientDetailDestination(recipientID: recipientID)
-            }
 #if os(macOS)
             .navigationSplitViewColumnWidth(min: 240, ideal: 300)
 #endif
@@ -51,11 +46,16 @@ struct ContentView: View {
                 }
             }
         } detail: {
-            ContentUnavailableView(
-                "Select a Recipient",
-                systemImage: "person.crop.rectangle",
-                description: Text("Choose someone from the directory, add a recipient, or import a CSV file.")
-            )
+            if let selectedRecipientID,
+               let recipient = recipients.first(where: { $0.persistentModelID == selectedRecipientID }) {
+                RecipientDetailView(recipient: recipient)
+            } else {
+                ContentUnavailableView(
+                    "Select a Recipient",
+                    systemImage: "person.crop.rectangle",
+                    description: Text("Choose someone from the directory, add a recipient, or import a CSV file.")
+                )
+            }
         }
         .fileImporter(
             isPresented: $isImportingCSV,
@@ -167,27 +167,6 @@ private struct RecipientRow: View {
                     .foregroundStyle(.secondary)
             }
         }
-    }
-}
-
-private struct RecipientDetailDestination: View {
-    @Environment(\.modelContext) private var modelContext
-    let recipientID: PersistentIdentifier
-
-    var body: some View {
-        if let recipient = registeredRecipient {
-            RecipientDetailView(recipient: recipient)
-        } else {
-            ContentUnavailableView(
-                "Recipient Not Found",
-                systemImage: "person.crop.circle.badge.questionmark",
-                description: Text("The selected recipient may have been deleted.")
-            )
-        }
-    }
-
-    private var registeredRecipient: Recipient? {
-        modelContext.registeredModel(for: recipientID)
     }
 }
 
