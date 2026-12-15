@@ -1,41 +1,44 @@
 import SwiftUI
 import SwiftData
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
+#if !os(macOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+#endif
     @Query(sort: [SortDescriptor(\Recipient.lastName), SortDescriptor(\Recipient.firstName)])
     private var recipients: [Recipient]
 
+    @State private var selectedRecipientID: PersistentIdentifier?
+    @State private var searchText = ""
+    @State private var sortOrder = [KeyPathComparator(\Recipient.lastName), KeyPathComparator(\Recipient.firstName)]
+    @State private var isImportingCSV = false
+    @State private var importMessage: String?
+
     var body: some View {
         NavigationSplitView {
-            List {
-                ForEach(recipients) { recipient in
-                    NavigationLink {
-                        RecipientDetailView(recipient: recipient)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(recipient.fullName.isEmpty ? recipient.mailingCompany : recipient.fullName)
-                                .font(.headline)
-                            if !recipient.mailingCompany.isEmpty && !recipient.fullName.isEmpty {
-                                Text(recipient.mailingCompany)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-                .onDelete(perform: deleteRecipients)
-            }
+            recipientBrowser
             .navigationTitle("Directory")
+            .searchable(text: $searchText, prompt: "Search recipients")
 #if os(macOS)
-            .navigationSplitViewColumnWidth(min: 220, ideal: 260)
+            .navigationSplitViewColumnWidth(min: 680, ideal: 900)
 #endif
             .toolbar {
 #if os(iOS)
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    EditButton()
+                if !usesTable {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        EditButton()
+                    }
                 }
 #endif
+                ToolbarItem {
+                    Button {
+                        isImportingCSV = true
+                    } label: {
+                        Label("Import CSV", systemImage: "square.and.arrow.down")
+                    }
+                }
                 ToolbarItem {
                     Button(action: addRecipient) {
                         Label("Add Recipient", systemImage: "plus")
@@ -43,78 +46,282 @@ struct ContentView: View {
                 }
             }
         } detail: {
-            Text("Select a recipient")
-                .foregroundStyle(.secondary)
+            if let selectedRecipientID,
+               let recipient = recipients.first(where: { $0.persistentModelID == selectedRecipientID }) {
+                RecipientDetailView(recipient: recipient)
+            } else {
+                ContentUnavailableView(
+                    "Select a Recipient",
+                    systemImage: "person.crop.rectangle",
+                    description: Text("Choose someone from the directory, add a recipient, or import a CSV file.")
+                )
+            }
         }
+        .fileImporter(
+            isPresented: $isImportingCSV,
+            allowedContentTypes: [.commaSeparatedText, .plainText],
+            allowsMultipleSelection: false
+        ) { result in
+            handleCSVImport(result)
+        }
+        .alert("CSV Import", isPresented: importMessageIsPresented) {
+            Button("OK", role: .cancel) {
+                importMessage = nil
+            }
+        } message: {
+            Text(importMessage ?? "")
+        }
+    }
+
+    @ViewBuilder
+    private var recipientBrowser: some View {
+        if usesTable {
+            recipientTable
+        } else {
+            recipientList
+        }
+    }
+
+    private var usesTable: Bool {
+#if os(macOS)
+        true
+#else
+        horizontalSizeClass == .regular
+#endif
+    }
+
+    private var recipientList: some View {
+        List(selection: $selectedRecipientID) {
+            ForEach(filteredRecipients) { recipient in
+                NavigationLink(value: recipient.persistentModelID) {
+                    RecipientRow(recipient: recipient)
+                }
+                .tag(recipient.persistentModelID)
+            }
+            .onDelete(perform: deleteRecipients)
+        }
+    }
+
+    private var recipientTable: some View {
+        Table(of: Recipient.self, selection: $selectedRecipientID, sortOrder: $sortOrder) {
+            TableColumn("First", value: \.firstName) { recipient in
+                editableTextField("First name", recipient: recipient, keyPath: \.firstName)
+            }
+            TableColumn("Last", value: \.lastName) { recipient in
+                editableTextField("Last name", recipient: recipient, keyPath: \.lastName)
+            }
+            TableColumn("Addressee", value: \.displayNameOverride) { recipient in
+                editableTextField("Display name override", recipient: recipient, keyPath: \.displayNameOverride)
+            }
+            TableColumn("Organization", value: \.mailingCompany) { recipient in
+                Text(recipient.mailingCompany)
+                    .foregroundStyle(.secondary)
+            }
+            TableColumn("Email", value: \.email) { recipient in
+                editableTextField("Email", recipient: recipient, keyPath: \.email)
+            }
+            TableColumn("City", value: \.city) { recipient in
+                editableTextField("City", recipient: recipient, keyPath: \.city)
+            }
+            TableColumn("State", value: \.state) { recipient in
+                editableTextField("State", recipient: recipient, keyPath: \.state)
+            }
+            TableColumn("ZIP", value: \.postalCode) { recipient in
+#if os(macOS)
+                InlineEditableTextCell(
+                    label: "ZIP/postal code",
+                    text: postalCodeBinding(for: recipient),
+                    isSelected: selectedRecipientID == recipient.persistentModelID,
+                    select: { selectedRecipientID = recipient.persistentModelID }
+                )
+#else
+                Text(recipient.postalCode)
+#endif
+            }
+            TableColumn("Mailing") { recipient in
+                if recipient.isEligibleForMailing {
+                    Text("Eligible")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Review")
+                        .foregroundStyle(.orange)
+                }
+            }
+        } rows: {
+            ForEach(sortedRecipients) { recipient in
+                TableRow(recipient)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func editableTextField(
+        _ label: String,
+        recipient: Recipient,
+        keyPath: ReferenceWritableKeyPath<Recipient, String>
+    ) -> some View {
+#if os(macOS)
+        InlineEditableTextCell(
+            label: label,
+            text: recipientTextBinding(for: recipient, keyPath: keyPath),
+            isSelected: selectedRecipientID == recipient.persistentModelID,
+            select: { selectedRecipientID = recipient.persistentModelID }
+        )
+#else
+        Text(recipient[keyPath: keyPath])
+#endif
+    }
+
+    private func recipientTextBinding(
+        for recipient: Recipient,
+        keyPath: ReferenceWritableKeyPath<Recipient, String>
+    ) -> Binding<String> {
+        Binding(
+            get: { recipient[keyPath: keyPath] },
+            set: { newValue in
+                recipient[keyPath: keyPath] = newValue
+                recipient.updatedAt = Date()
+            }
+        )
+    }
+
+    private func postalCodeBinding(for recipient: Recipient) -> Binding<String> {
+        Binding(
+            get: { recipient.postalCode },
+            set: { newValue in
+                recipient.postalCode = AddressNormalization.normalizePostalCode(newValue)
+                recipient.updatedAt = Date()
+            }
+        )
+    }
+
+    private var sortedRecipients: [Recipient] {
+        filteredRecipients.sorted(using: sortOrder)
+    }
+
+    private var filteredRecipients: [Recipient] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return recipients }
+        let lowercaseQuery = query.lowercased()
+        return recipients.filter { recipient in
+            recipient.fullName.lowercased().contains(lowercaseQuery) ||
+            recipient.mailingCompany.lowercased().contains(lowercaseQuery) ||
+            recipient.email.lowercased().contains(lowercaseQuery) ||
+            recipient.city.lowercased().contains(lowercaseQuery) ||
+            recipient.state.lowercased().contains(lowercaseQuery)
+        }
+    }
+
+    private var importMessageIsPresented: Binding<Bool> {
+        Binding(
+            get: { importMessage != nil },
+            set: { isPresented in
+                if !isPresented {
+                    importMessage = nil
+                }
+            }
+        )
     }
 
     private func addRecipient() {
         withAnimation {
             let recipient = Recipient(firstName: "New", lastName: "Recipient")
             modelContext.insert(recipient)
+            try? modelContext.save()
+            selectedRecipientID = recipient.persistentModelID
         }
     }
 
     private func deleteRecipients(offsets: IndexSet) {
         withAnimation {
             for index in offsets {
-                modelContext.delete(recipients[index])
+                modelContext.delete(filteredRecipients[index])
+            }
+        }
+    }
+
+    private func handleCSVImport(_ result: Result<[URL], Error>) {
+        do {
+            guard let url = try result.get().first else { return }
+            try importCSV(from: url)
+        } catch {
+            importMessage = error.localizedDescription
+        }
+    }
+
+    private func importCSV(from url: URL) throws {
+        let didAccessSecurityScope = url.startAccessingSecurityScopedResource()
+        defer {
+            if didAccessSecurityScope {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        let data = try Data(contentsOf: url)
+        guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else {
+            throw CSVImportError.unreadableFile
+        }
+        let table = try RecipientCSVParser.parse(text)
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: modelContext)
+        importMessage = summary.displayMessage
+    }
+}
+
+private struct InlineEditableTextCell: View {
+    let label: String
+    let text: Binding<String>
+    let isSelected: Bool
+    let select: () -> Void
+
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        ZStack {
+            TextField(label, text: text)
+                .textFieldStyle(.plain)
+                .focused($isFocused)
+
+            if !isSelected {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        select()
+                        DispatchQueue.main.async {
+                            isFocused = true
+                        }
+                    }
+                    .accessibilityLabel("Edit \(label)")
             }
         }
     }
 }
 
-private struct RecipientDetailView: View {
+private struct RecipientRow: View {
     let recipient: Recipient
 
     var body: some View {
-        Form {
-            Section("Recipient") {
-                LabeledContent("Name", value: recipient.fullName)
-                LabeledContent("Source", value: recipient.source.displayName)
-                LabeledContent("Delivery", value: recipient.deliveryPreference.displayName)
-                LabeledContent("Mailable", value: recipient.isEligibleForMailing ? "Yes" : "No")
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text(recipient.fullName.isEmpty ? recipient.mailingCompany : recipient.fullName)
+                    .font(.headline)
+                if !recipient.isEligibleForMailing {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .accessibilityLabel("Not eligible for mailing")
+                }
             }
-
+            if !recipient.mailingCompany.isEmpty && !recipient.fullName.isEmpty {
+                Text(recipient.mailingCompany)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
             if recipient.hasMailingAddress {
-                Section("Mailing Address") {
-                    Text(recipient.street1)
-                    if !recipient.street2.isEmpty {
-                        Text(recipient.street2)
-                    }
-                    Text("\(recipient.city), \(recipient.state) \(recipient.postalCode)")
-                }
-            }
-
-            if let affiliations = recipient.affiliations, !affiliations.isEmpty {
-                Section("Affiliations") {
-                    ForEach(affiliations) { affiliation in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(affiliation.organization?.name ?? "Unknown Organization")
-                            if !affiliation.title.isEmpty {
-                                Text(affiliation.title)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            if let status = affiliation.orchestraStatus {
-                                Text(status.displayName)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-            }
-
-            if let returns = recipient.mailReturns, !returns.isEmpty {
-                Section("Returned Mail") {
-                    ForEach(returns) { mailReturn in
-                        LabeledContent(mailReturn.issueCode, value: mailReturn.street1)
-                    }
-                }
+                Text("\(recipient.city), \(recipient.state)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
-        .navigationTitle(recipient.fullName.isEmpty ? recipient.mailingCompany : recipient.fullName)
     }
 }
 

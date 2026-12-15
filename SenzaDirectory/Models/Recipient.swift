@@ -55,6 +55,10 @@ final class Recipient {
             .joined(separator: " ")
     }
 
+    var primaryDisplayName: String {
+        fullName.isEmpty ? mailingCompany : fullName
+    }
+
     var primaryAffiliation: Affiliation? {
         guard let affiliations, !affiliations.isEmpty else { return nil }
         return affiliations.first(where: \.isPrimary) ?? affiliations.first
