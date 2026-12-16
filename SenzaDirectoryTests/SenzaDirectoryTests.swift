@@ -969,4 +969,33 @@ struct SenzaDirectoryTests {
         #expect(table.rows[0].valuesByHeader["street2"] == "Suite 400, North Tower")
         #expect(table.rows[0].valuesByHeader["city"] == "New York")
     }
+
+    @Test func csvImportSupportsCompanyTitleSourceHeaderLayout() throws {
+        let context = try makeTestContext()
+        let table = try RecipientCSVParser.parse("""
+        Last,First,Full Name,Title,Company,Street1,Street2,City,State,Zip,Source
+        Brooks,Rachel,Rachel Brooks,President,AFM Local 802,322 W 48th St,"Suite 400, North Tower",New York,NY,10036,AFM Local
+        Foster,Miriam,Miriam Foster,Dean of Music,Curtis Institute of Music,1726 Locust St,,Philadelphia,PA,19103,Subscription
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let recipients = try context.fetch(FetchDescriptor<Recipient>())
+
+        #expect(summary.insertedRecipients == 2)
+        #expect(summary.createdOrganizations == 2)
+        #expect(summary.issues.isEmpty)
+
+        let rachel = try #require(recipients.first { $0.lastName == "Brooks" })
+        #expect(rachel.firstName == "Rachel")
+        #expect(rachel.mailingTitle == "President")
+        #expect(rachel.mailingCompany == "AFM Local 802")
+        #expect(rachel.primaryAffiliation?.organization?.kind == .afmLocal)
+        #expect(rachel.source == .afmLocal)
+        #expect(rachel.street2 == "Suite 400, North Tower")
+
+        let miriam = try #require(recipients.first { $0.lastName == "Foster" })
+        #expect(miriam.mailingTitle == "Dean of Music")
+        #expect(miriam.mailingCompany == "Curtis Institute of Music")
+        #expect(miriam.source == .subscription)
+    }
 }
