@@ -75,7 +75,9 @@ struct ContentView: View {
         }
         .onChange(of: searchText) { _, _ in recomputeDisplayedRecipients() }
         .onChange(of: sortOrder) { _, _ in recomputeDisplayedRecipients() }
+        .onChange(of: usesTable) { _, _ in recomputeDisplayedRecipients() }
         .onChange(of: recipients.count) { _, _ in recomputeDisplayedRecipients() }
+        .onChange(of: recipientsFingerprint) { _, _ in scheduleDebouncedRecompute() }
         .alert("CSV Import", isPresented: importMessageIsPresented) {
             Button("OK", role: .cancel) {
                 importMessage = nil
@@ -207,8 +209,49 @@ struct ContentView: View {
         )
     }
 
+    /// Cheap fingerprint of the fields search and sorting depend on, used to
+    /// detect content edits (the array itself compares equal element-by-element
+    /// because its elements are the same object identities before and after a
+    /// mutation). Excludes relationships, which would fault thousands of rows.
+    private var recipientsFingerprint: Int {
+        var hasher = Hasher()
+        for recipient in recipients {
+            hasher.combine(recipient.firstName)
+            hasher.combine(recipient.lastName)
+            hasher.combine(recipient.displayNameOverride)
+            hasher.combine(recipient.email)
+            hasher.combine(recipient.city)
+            hasher.combine(recipient.state)
+            hasher.combine(recipient.postalCode)
+        }
+        return hasher.finalize()
+    }
+
+    @State private var debouncedRecomputeTask: Task<Void, Never>?
+
+    /// Edits recompute membership and ordering only after typing pauses, so a
+    /// rename that changes search matches or sort order does settle, but not on
+    /// every keystroke.
+    private func scheduleDebouncedRecompute() {
+        debouncedRecomputeTask?.cancel()
+        debouncedRecomputeTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            recomputeDisplayedRecipients()
+        }
+    }
+
     private func recomputeDisplayedRecipients() {
-        displayedRecipients = filteredRecipients.sorted(using: sortOrder)
+        if usesTable {
+            displayedRecipients = filteredRecipients.sorted(using: sortOrder)
+        } else {
+            // The compact list has no sort control; always use name order
+            // rather than leaking the table's column sort into it.
+            displayedRecipients = filteredRecipients.sorted(using: [
+                KeyPathComparator(\Recipient.lastName),
+                KeyPathComparator(\Recipient.firstName),
+            ])
+        }
     }
 
     private var filteredRecipients: [Recipient] {
