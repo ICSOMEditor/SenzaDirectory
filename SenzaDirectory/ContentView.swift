@@ -15,6 +15,11 @@ struct ContentView: View {
     @State private var sortOrder = [KeyPathComparator(\Recipient.lastName), KeyPathComparator(\Recipient.firstName)]
     @State private var isImportingCSV = false
     @State private var importMessage: String?
+    /// Memoized filter+sort of `recipients`. Recomputed only when the search
+    /// text, sort order, or recipient count changes — not on every model edit —
+    /// so typing in a cell doesn't re-sort thousands of rows per keystroke.
+    /// Row content stays current regardless because `Recipient` is `@Observable`.
+    @State private var displayedRecipients: [Recipient] = []
 
     var body: some View {
         NavigationSplitView {
@@ -66,7 +71,11 @@ struct ContentView: View {
         }
         .onAppear {
             ICSOMOrchestras.seed(into: modelContext)
+            recomputeDisplayedRecipients()
         }
+        .onChange(of: searchText) { _, _ in recomputeDisplayedRecipients() }
+        .onChange(of: sortOrder) { _, _ in recomputeDisplayedRecipients() }
+        .onChange(of: recipients.count) { _, _ in recomputeDisplayedRecipients() }
         .alert("CSV Import", isPresented: importMessageIsPresented) {
             Button("OK", role: .cancel) {
                 importMessage = nil
@@ -95,7 +104,7 @@ struct ContentView: View {
 
     private var recipientList: some View {
         List(selection: $selectedRecipientID) {
-            ForEach(filteredRecipients) { recipient in
+            ForEach(displayedRecipients) { recipient in
                 NavigationLink(value: recipient.persistentModelID) {
                     RecipientRow(recipient: recipient)
                 }
@@ -151,7 +160,7 @@ struct ContentView: View {
                 }
             }
         } rows: {
-            ForEach(sortedRecipients) { recipient in
+            ForEach(displayedRecipients) { recipient in
                 TableRow(recipient)
             }
         }
@@ -198,8 +207,8 @@ struct ContentView: View {
         )
     }
 
-    private var sortedRecipients: [Recipient] {
-        filteredRecipients.sorted(using: sortOrder)
+    private func recomputeDisplayedRecipients() {
+        displayedRecipients = filteredRecipients.sorted(using: sortOrder)
     }
 
     private var filteredRecipients: [Recipient] {
@@ -238,7 +247,7 @@ struct ContentView: View {
     private func deleteRecipients(offsets: IndexSet) {
         withAnimation {
             for index in offsets {
-                modelContext.delete(filteredRecipients[index])
+                modelContext.delete(displayedRecipients[index])
             }
         }
     }
@@ -278,11 +287,19 @@ private struct InlineEditableTextCell: View {
 
     @FocusState private var isFocused: Bool
 
+    // Only the selected row renders a live TextField; every other row is a
+    // cheap Text. With thousands of rows, a TextField per cell per column is
+    // what made the table unresponsive.
     var body: some View {
         ZStack {
-            TextField(label, text: text)
-                .textFieldStyle(.plain)
-                .focused($isFocused)
+            if isSelected {
+                TextField(label, text: text)
+                    .textFieldStyle(.plain)
+                    .focused($isFocused)
+            } else {
+                Text(text.wrappedValue)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
             if !isSelected {
                 Color.clear
