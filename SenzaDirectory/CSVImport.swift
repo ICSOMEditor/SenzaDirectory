@@ -69,27 +69,28 @@ enum RecipientCSVParser {
         var inQuotes = false
         var commaCount = 0
         var tabCount = 0
-        var sawContent = false
+        var sawNonWhitespace = false
 
         for character in text {
             if character == "\"" {
                 inQuotes.toggle()
-                sawContent = true
+                sawNonWhitespace = true
             } else if !inQuotes {
                 if character == "\n" || character == "\r" || character == "\r\n" {
-                    if sawContent {
+                    if sawNonWhitespace {
                         break
                     }
+                    commaCount = 0
+                    tabCount = 0
                     continue
                 }
                 if character == "," {
                     commaCount += 1
-                    sawContent = true
+                    sawNonWhitespace = true
                 } else if character == "\t" {
                     tabCount += 1
-                    sawContent = true
                 } else if !character.isWhitespace {
-                    sawContent = true
+                    sawNonWhitespace = true
                 }
             }
         }

@@ -946,4 +946,12 @@ struct SenzaDirectoryTests {
         #expect(recipients[0].mailingCompany == "The Cleveland Orchestra")
         #expect(recipients[0].primaryAffiliation?.orchestraStatus == .emeritus)
     }
+
+    @Test func csvParserIgnoresLeadingTabOnlyBlankLines() throws {
+        let table = try RecipientCSVParser.parse("\t\t\nfirst_name,last_name\nJane,Doe\n")
+
+        #expect(table.rows.count == 1)
+        #expect(table.rows[0].valuesByHeader["first_name"] == "Jane")
+        #expect(table.rows[0].valuesByHeader["last_name"] == "Doe")
+    }
 }
