@@ -137,7 +137,7 @@ enum RecipientCSVParser {
             }
 
             switch character {
-            case "\"":
+            case "\"" where field.isEmpty:
                 inQuotes = true
                 index = nextIndex
             case delimiter:

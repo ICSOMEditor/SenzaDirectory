@@ -954,4 +954,11 @@ struct SenzaDirectoryTests {
         #expect(table.rows[0].valuesByHeader["first_name"] == "Jane")
         #expect(table.rows[0].valuesByHeader["last_name"] == "Doe")
     }
+
+    @Test func csvParserPreservesMidFieldQuotesInUnquotedTSVFields() throws {
+        let table = try RecipientCSVParser.parse("first_name\tlast_name\tnotes\nJane\tDoe\t12\" viola\n")
+
+        #expect(table.rows.count == 1)
+        #expect(table.rows[0].valuesByHeader["notes"] == "12\" viola")
+    }
 }
