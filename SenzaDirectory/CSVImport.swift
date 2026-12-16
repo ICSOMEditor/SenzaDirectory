@@ -37,7 +37,8 @@ struct CSVRow {
 
 enum RecipientCSVParser {
     static func parse(_ text: String) throws -> CSVTable {
-        let parsedRows = try parseRows(text)
+        let delimiter = detectDelimiter(in: text)
+        let parsedRows = try parseRows(text, delimiter: delimiter)
             .filter { row in
                 row.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             }
@@ -53,7 +54,10 @@ enum RecipientCSVParser {
         let rows = parsedRows.dropFirst().enumerated().map { index, values in
             var valuesByHeader: [String: String] = [:]
             for (columnIndex, header) in headers.enumerated() where columnIndex < values.count {
-                valuesByHeader[CSVRow.normalizedHeader(header)] = values[columnIndex]
+                let normalized = CSVRow.normalizedHeader(header)
+                if !normalized.isEmpty {
+                    valuesByHeader[normalized] = values[columnIndex]
+                }
             }
             return CSVRow(rowNumber: index + 2, valuesByHeader: valuesByHeader)
         }
@@ -61,7 +65,39 @@ enum RecipientCSVParser {
         return CSVTable(headers: headers, rows: rows)
     }
 
-    private static func parseRows(_ text: String) throws -> [[String]] {
+    private static func detectDelimiter(in text: String) -> Character {
+        var inQuotes = false
+        var commaCount = 0
+        var tabCount = 0
+        var sawContent = false
+
+        for character in text {
+            if character == "\"" {
+                inQuotes.toggle()
+                sawContent = true
+            } else if !inQuotes {
+                if character == "\n" || character == "\r" || character == "\r\n" {
+                    if sawContent {
+                        break
+                    }
+                    continue
+                }
+                if character == "," {
+                    commaCount += 1
+                    sawContent = true
+                } else if character == "\t" {
+                    tabCount += 1
+                    sawContent = true
+                } else if !character.isWhitespace {
+                    sawContent = true
+                }
+            }
+        }
+
+        return tabCount > commaCount ? "\t" : ","
+    }
+
+    private static func parseRows(_ text: String, delimiter: Character) throws -> [[String]] {
         var rows: [[String]] = []
         var row: [String] = []
         var field = ""
@@ -103,7 +139,7 @@ enum RecipientCSVParser {
             case "\"":
                 inQuotes = true
                 index = nextIndex
-            case ",":
+            case delimiter:
                 endField()
                 index = nextIndex
             case "\r\n":

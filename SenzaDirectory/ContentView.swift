@@ -59,7 +59,7 @@ struct ContentView: View {
         }
         .fileImporter(
             isPresented: $isImportingCSV,
-            allowedContentTypes: [.commaSeparatedText, .plainText],
+            allowedContentTypes: [.commaSeparatedText, .tabSeparatedText, .plainText],
             allowsMultipleSelection: false
         ) { result in
             handleCSVImport(result)

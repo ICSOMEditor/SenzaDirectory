@@ -895,4 +895,55 @@ struct SenzaDirectoryTests {
         #expect(recipients.count == 1)
         #expect(recipients[0].email == "jane@example.org")
     }
+
+    @Test func csvImportSupportsDirectoryWebsiteHeaderLayout() throws {
+        let context = try makeTestContext()
+        let table = try RecipientCSVParser.parse("""
+        LastName,FirstName,FullName,,Organization/Orchestra,Street1,Street2,City,State,Zip,Status
+        Morales,Elena,Elena Morales,,Chicago Symphony Orchestra,220 S Michigan Ave,Apt 4B,Chicago,IL,60604,Active
+        Park,David,David Park,,Boston Symphony Orchestra,301 Massachusetts Ave,,Boston,MA,2115,Active - On Leave
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let recipients = try context.fetch(FetchDescriptor<Recipient>())
+        let organizations = try context.fetch(FetchDescriptor<Organization>())
+
+        #expect(summary.insertedRecipients == 2)
+        #expect(summary.createdOrganizations == 2)
+        #expect(summary.issues.isEmpty)
+        #expect(organizations.count == 2)
+
+        let elena = try #require(recipients.first { $0.lastName == "Morales" })
+        #expect(elena.firstName == "Elena")
+        #expect(elena.mailingCompany == "Chicago Symphony Orchestra")
+        #expect(elena.primaryAffiliation?.orchestraStatus == .active)
+        #expect(elena.street2 == "Apt 4B")
+
+        let david = try #require(recipients.first { $0.lastName == "Park" })
+        #expect(david.firstName == "David")
+        #expect(david.postalCode == "02115")
+        #expect(david.mailingCompany == "Boston Symphony Orchestra")
+        #expect(david.primaryAffiliation?.orchestraStatus == .activeOnLeave)
+    }
+
+    @Test func csvParserSupportsTabDelimitedDirectoryExports() throws {
+        let context = try makeTestContext()
+        let tsv = [
+            "LastName\tFirstName\tFullName\t\tOrganization/Orchestra\tStreet1\tStreet2\tCity\tState\tZip\tStatus",
+            "Chen\tMaya\tMaya Chen\t\tThe Cleveland Orchestra\t11001 Euclid Ave\tSuite 200\tCleveland\tOH\t44106\tEmeritus"
+        ].joined(separator: "\n")
+
+        let table = try RecipientCSVParser.parse(tsv)
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+        let recipients = try context.fetch(FetchDescriptor<Recipient>())
+
+        #expect(summary.insertedRecipients == 1)
+        #expect(summary.createdOrganizations == 1)
+        #expect(summary.issues.isEmpty)
+        #expect(recipients.count == 1)
+        #expect(recipients[0].firstName == "Maya")
+        #expect(recipients[0].lastName == "Chen")
+        #expect(recipients[0].mailingCompany == "The Cleveland Orchestra")
+        #expect(recipients[0].primaryAffiliation?.orchestraStatus == .emeritus)
+    }
 }

@@ -36,8 +36,8 @@ struct CSVImportSummary {
 }
 
 enum RecipientCSVImporter {
-    private static let firstNameAliases = ["first_name", "first", "given_name", "given"]
-    private static let lastNameAliases = ["last_name", "last", "surname", "family_name", "family"]
+    private static let firstNameAliases = ["first_name", "firstname", "first", "given_name", "given"]
+    private static let lastNameAliases = ["last_name", "lastname", "last", "surname", "family_name", "family"]
     private static let fullNameAliases = ["full_name", "fullname", "name", "contact_name", "contact"]
     private static let displayNameAliases = ["display_name", "displayname", "addressee"]
     private static let emailAliases = ["email", "email_address", "e_mail"]
@@ -46,7 +46,7 @@ enum RecipientCSVImporter {
     private static let cityAliases = ["city", "town"]
     private static let stateAliases = ["state", "province", "region"]
     private static let postalCodeAliases = ["postal_code", "postal", "zip", "zip_code", "zipcode", "postcode"]
-    private static let organizationAliases = ["organization", "organisation", "company", "orchestra", "affiliation", "mailing_company", "employer"]
+    private static let organizationAliases = ["organization", "organisation", "organization_orchestra", "organisation_orchestra", "company", "orchestra", "affiliation", "mailing_company", "employer"]
     private static let organizationKindAliases = ["organization_kind", "organisation_kind", "organization_type", "organisation_type", "kind"]
     private static let titleAliases = ["title", "role", "position", "job_title"]
     private static let statusAliases = ["status", "membership_status", "orchestra_status"]
