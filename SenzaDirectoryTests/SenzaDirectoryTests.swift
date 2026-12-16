@@ -961,4 +961,12 @@ struct SenzaDirectoryTests {
         #expect(table.rows.count == 1)
         #expect(table.rows[0].valuesByHeader["notes"] == "12\" viola")
     }
+
+    @Test func csvParserHandlesSpacesBeforeQuotedFields() throws {
+        let table = try RecipientCSVParser.parse("first_name,last_name,street2,city\nJane,Doe, \"Suite 400, North Tower\",New York\n")
+
+        #expect(table.rows.count == 1)
+        #expect(table.rows[0].valuesByHeader["street2"] == "Suite 400, North Tower")
+        #expect(table.rows[0].valuesByHeader["city"] == "New York")
+    }
 }
