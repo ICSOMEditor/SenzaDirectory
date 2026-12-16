@@ -86,9 +86,7 @@ struct RecipientDetailView: View {
     }
 
     private func addAffiliation() {
-        let organization = Organization(name: "New Organization", kind: .other)
         let affiliation = Affiliation(
-            organization: organization,
             isPrimary: recipient.affiliations?.isEmpty != false
         )
         if recipient.affiliations == nil {
@@ -97,7 +95,6 @@ struct RecipientDetailView: View {
             recipient.affiliations?.append(affiliation)
         }
         affiliation.recipient = recipient
-        modelContext.insert(organization)
         modelContext.insert(affiliation)
     }
 
@@ -113,45 +110,70 @@ struct RecipientDetailView: View {
 }
 
 private struct AffiliationEditor: View {
+    @Environment(\.modelContext) private var modelContext
     @Bindable var affiliation: Affiliation
+    @State private var isChoosingOrganization = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Organization", text: organizationNameBinding)
-                .font(.headline)
-            Picker("Organization type", selection: organizationKindBinding) {
-                ForEach(OrganizationKind.allCases) { kind in
-                    Text(kind.displayName).tag(kind)
+            Button {
+                isChoosingOrganization = true
+            } label: {
+                HStack {
+                    if let organization = affiliation.organization {
+                        Text(organization.name)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                    } else {
+                        Text("Choose organization…")
+                            .font(.headline)
+                    }
+                    Spacer()
+                    if let organization = affiliation.organization {
+                        Text(organization.kind.displayName)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
+            .buttonStyle(.plain)
+            .sheet(isPresented: $isChoosingOrganization) {
+                OrganizationPicker { organization in
+                    affiliation.organization = organization
+                }
+            }
+
+            if affiliation.organization == nil {
+                Text("Pick an existing organization or type to create a new one.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             TextField("Title or role", text: $affiliation.title)
-            Picker("Orchestra status", selection: orchestraStatusBinding) {
-                Text("Not applicable").tag(OrchestraMemberStatus?.none)
-                ForEach(OrchestraMemberStatus.allCases) { status in
-                    Text(status.displayName).tag(OrchestraMemberStatus?.some(status))
+            if affiliation.organization?.kind == .orchestra {
+                Picker("Orchestra status", selection: orchestraStatusBinding) {
+                    Text("Not set").tag(OrchestraMemberStatus?.none)
+                    ForEach(OrchestraMemberStatus.allCases) { status in
+                        Text(status.displayName).tag(OrchestraMemberStatus?.some(status))
+                    }
                 }
             }
             Toggle("Primary affiliation", isOn: primaryBinding)
+            Button("Remove Affiliation", role: .destructive) {
+                affiliation.recipient?.affiliations?.removeAll { $0 === affiliation }
+                modelContext.delete(affiliation)
+            }
+            .font(.caption)
         }
         .padding(.vertical, 4)
-    }
-
-    private var organizationNameBinding: Binding<String> {
-        Binding(
-            get: { affiliation.organization?.name ?? "" },
-            set: { newValue in
-                affiliation.organization?.name = newValue
+        .onAppear {
+            if affiliation.organization == nil {
+                isChoosingOrganization = true
             }
-        )
-    }
-
-    private var organizationKindBinding: Binding<OrganizationKind> {
-        Binding(
-            get: { affiliation.organization?.kind ?? .other },
-            set: { newValue in
-                affiliation.organization?.kind = newValue
-            }
-        )
+        }
     }
 
     private var orchestraStatusBinding: Binding<OrchestraMemberStatus?> {

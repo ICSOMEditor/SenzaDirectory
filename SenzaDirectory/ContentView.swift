@@ -64,6 +64,9 @@ struct ContentView: View {
         ) { result in
             handleCSVImport(result)
         }
+        .onAppear {
+            ICSOMOrchestras.seed(into: modelContext)
+        }
         .alert("CSV Import", isPresented: importMessageIsPresented) {
             Button("OK", role: .cancel) {
                 importMessage = nil
