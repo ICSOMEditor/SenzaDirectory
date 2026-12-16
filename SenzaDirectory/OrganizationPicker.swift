@@ -13,6 +13,10 @@ struct OrganizationPicker: View {
 
     @State private var searchText = ""
 
+    /// Organizations hidden from the list (e.g. ones the recipient already
+    /// belongs to through another affiliation).
+    var excluding: [Organization] = []
+
     /// Called with the chosen organization, or a freshly created one.
     let onSelect: (Organization) -> Void
 
@@ -77,9 +81,12 @@ struct OrganizationPicker: View {
     }
 
     private var matching: [Organization] {
-        guard !trimmedSearch.isEmpty else { return Array(organizations) }
+        let available = organizations.filter { candidate in
+            !excluding.contains { $0.persistentModelID == candidate.persistentModelID }
+        }
+        guard !trimmedSearch.isEmpty else { return available }
         let query = trimmedSearch.lowercased()
-        return organizations.filter { $0.name.lowercased().contains(query) }
+        return available.filter { $0.name.lowercased().contains(query) }
     }
 
     private var orchestras: [Organization] {

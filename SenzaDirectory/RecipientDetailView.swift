@@ -140,8 +140,11 @@ private struct AffiliationEditor: View {
                 }
             }
             .buttonStyle(.plain)
-            .sheet(isPresented: $isChoosingOrganization) {
-                OrganizationPicker { organization in
+            .sheet(isPresented: $isChoosingOrganization, onDismiss: discardIfEmpty) {
+                OrganizationPicker(excluding: otherOrganizations) { organization in
+                    if affiliation.organization !== organization {
+                        affiliation.orchestraStatus = nil
+                    }
                     affiliation.organization = organization
                 }
             }
@@ -174,6 +177,22 @@ private struct AffiliationEditor: View {
                 isChoosingOrganization = true
             }
         }
+    }
+
+    /// Organizations the recipient is already affiliated with through other
+    /// affiliations, so the picker cannot create a duplicate.
+    private var otherOrganizations: [Organization] {
+        (affiliation.recipient?.affiliations ?? [])
+            .filter { $0 !== affiliation }
+            .compactMap(\.organization)
+    }
+
+    /// Cancelling the picker on a never-assigned affiliation removes it, so no
+    /// empty primary affiliation is left behind.
+    private func discardIfEmpty() {
+        guard affiliation.organization == nil else { return }
+        affiliation.recipient?.affiliations?.removeAll { $0 === affiliation }
+        modelContext.delete(affiliation)
     }
 
     private var orchestraStatusBinding: Binding<OrchestraMemberStatus?> {
