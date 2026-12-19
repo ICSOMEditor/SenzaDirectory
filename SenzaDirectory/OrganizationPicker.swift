@@ -1,12 +1,16 @@
 import SwiftUI
 import SwiftData
 
+enum OrganizationPickerSelection {
+    case existing(Organization)
+    case create(String)
+}
+
 /// Searchable picker for reusing existing organizations instead of typing
 /// them again. Orchestras (the common case) sort first, then everything else
 /// by member count. When the search text matches nothing exactly, a
 /// "create new organization" row appears.
 struct OrganizationPicker: View {
-    @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Query(sort: [SortDescriptor(\Organization.name)])
     private var organizations: [Organization]
@@ -17,8 +21,8 @@ struct OrganizationPicker: View {
     /// belongs to through another affiliation).
     var excluding: [Organization] = []
 
-    /// Called with the chosen organization, or a freshly created one.
-    let onSelect: (Organization) -> Void
+    /// Called with the chosen organization or the name for one to create.
+    let onSelect: (OrganizationPickerSelection) -> Void
 
     var body: some View {
         NavigationStack {
@@ -60,7 +64,7 @@ struct OrganizationPicker: View {
     private func organizationRows(_ organizations: [Organization]) -> some View {
         ForEach(organizations) { organization in
             Button {
-                select(organization)
+                select(.existing(organization))
             } label: {
                 HStack {
                     Text(organization.name)
@@ -110,14 +114,12 @@ struct OrganizationPicker: View {
         return !organizations.contains { ICSOMOrchestras.normalize($0.name) == key }
     }
 
-    private func select(_ organization: Organization) {
-        onSelect(organization)
+    private func select(_ selection: OrganizationPickerSelection) {
+        onSelect(selection)
         dismiss()
     }
 
     private func createAndSelect() {
-        let organization = Organization(name: trimmedSearch, kind: .other)
-        modelContext.insert(organization)
-        select(organization)
+        select(.create(trimmedSearch))
     }
 }
