@@ -25,36 +25,54 @@ struct OrganizationPicker: View {
     let onSelect: (OrganizationPickerSelection) -> Void
 
     var body: some View {
+#if os(macOS)
+        // Keep search and cancellation in the sheet to avoid nested toolbar updates.
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Choose Organization")
+                .font(.headline)
+            TextField("Search or create", text: $searchText)
+                .textFieldStyle(.roundedBorder)
+            organizationList
+            Button("Cancel") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding()
+        .frame(minWidth: 400, minHeight: 420)
+#else
         NavigationStack {
-            List {
-                if !orchestras.isEmpty {
-                    Section("Orchestras") {
-                        organizationRows(orchestras)
+            organizationList
+                .navigationTitle("Choose Organization")
+                .navigationBarTitleDisplayMode(.inline)
+                .searchable(text: $searchText, prompt: "Search or create")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { dismiss() }
                     }
                 }
-                if !others.isEmpty {
-                    Section("Other Organizations") {
-                        organizationRows(others)
-                    }
-                }
-                if showsCreateRow {
-                    Section {
-                        Button {
-                            createAndSelect()
-                        } label: {
-                            Label("Create \"\(trimmedSearch)\"", systemImage: "plus.circle.fill")
-                        }
-                    }
+        }
+#endif
+    }
+
+    private var organizationList: some View {
+        List {
+            if !orchestras.isEmpty {
+                Section("Orchestras") {
+                    organizationRows(orchestras)
                 }
             }
-            .navigationTitle("Choose Organization")
-#if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-#endif
-            .searchable(text: $searchText, prompt: "Search or create")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+            if !others.isEmpty {
+                Section("Other Organizations") {
+                    organizationRows(others)
+                }
+            }
+            if showsCreateRow {
+                Section {
+                    Button {
+                        createAndSelect()
+                    } label: {
+                        Label("Create \"\(trimmedSearch)\"", systemImage: "plus.circle.fill")
+                    }
                 }
             }
         }
