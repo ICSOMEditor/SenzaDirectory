@@ -6,6 +6,10 @@ struct RecipientDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var recipient: Recipient
 
+    @State private var organizationPickerAffiliation: Affiliation?
+    @State private var pendingOrganizationSelection: OrganizationPickerSelection?
+    @State private var isOrganizationPickerPresented = false
+
     var body: some View {
         Form {
             Section("Recipient") {
@@ -42,7 +46,9 @@ struct RecipientDetailView: View {
             Section("Affiliations") {
                 if let affiliations = recipient.affiliations, !affiliations.isEmpty {
                     ForEach(affiliations) { affiliation in
-                        AffiliationEditor(affiliation: affiliation)
+                        AffiliationEditor(affiliation: affiliation) {
+                            presentOrganizationPicker(for: affiliation)
+                        }
                     }
                 } else {
                     Text("No affiliations")
@@ -79,6 +85,13 @@ struct RecipientDetailView: View {
                 }
             }
         }
+        .sheet(isPresented: $isOrganizationPickerPresented, onDismiss: finishOrganizationPicker) {
+            if let affiliation = organizationPickerAffiliation {
+                OrganizationPicker(excluding: otherOrganizations(for: affiliation)) { selection in
+                    pendingOrganizationSelection = selection
+                }
+            }
+        }
         .navigationTitle(recipient.fullName.isEmpty ? recipient.mailingCompany : recipient.fullName)
 #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -96,6 +109,52 @@ struct RecipientDetailView: View {
         }
         affiliation.recipient = recipient
         modelContext.insert(affiliation)
+        presentOrganizationPicker(for: affiliation)
+    }
+
+    private func presentOrganizationPicker(for affiliation: Affiliation) {
+        pendingOrganizationSelection = nil
+        organizationPickerAffiliation = affiliation
+        isOrganizationPickerPresented = true
+    }
+
+    private func finishOrganizationPicker() {
+        defer {
+            organizationPickerAffiliation = nil
+            pendingOrganizationSelection = nil
+        }
+
+        guard let affiliation = organizationPickerAffiliation else { return }
+        guard let selection = pendingOrganizationSelection else {
+            discardIfUnassigned(affiliation)
+            return
+        }
+
+        let organization: Organization
+        switch selection {
+        case .existing(let existingOrganization):
+            organization = existingOrganization
+        case .create(let name):
+            organization = Organization(name: name, kind: .other)
+            modelContext.insert(organization)
+        }
+
+        if affiliation.organization !== organization {
+            affiliation.orchestraStatus = nil
+        }
+        affiliation.organization = organization
+    }
+
+    private func discardIfUnassigned(_ affiliation: Affiliation) {
+        guard affiliation.organization == nil else { return }
+        affiliation.recipient?.affiliations?.removeAll { $0 === affiliation }
+        modelContext.delete(affiliation)
+    }
+
+    private func otherOrganizations(for affiliation: Affiliation) -> [Organization] {
+        (affiliation.recipient?.affiliations ?? [])
+            .filter { $0 !== affiliation }
+            .compactMap(\.organization)
     }
 
     private var postalCodeBinding: Binding<String> {
@@ -112,13 +171,11 @@ struct RecipientDetailView: View {
 private struct AffiliationEditor: View {
     @Environment(\.modelContext) private var modelContext
     @Bindable var affiliation: Affiliation
-    @State private var isChoosingOrganization = false
+    let chooseOrganization: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button {
-                isChoosingOrganization = true
-            } label: {
+            Button(action: chooseOrganization) {
                 HStack {
                     if let organization = affiliation.organization {
                         Text(organization.name)
@@ -140,14 +197,6 @@ private struct AffiliationEditor: View {
                 }
             }
             .buttonStyle(.plain)
-            .sheet(isPresented: $isChoosingOrganization, onDismiss: discardIfEmpty) {
-                OrganizationPicker(excluding: otherOrganizations) { organization in
-                    if affiliation.organization !== organization {
-                        affiliation.orchestraStatus = nil
-                    }
-                    affiliation.organization = organization
-                }
-            }
 
             if affiliation.organization == nil {
                 Text("Pick an existing organization or type to create a new one.")
@@ -172,27 +221,6 @@ private struct AffiliationEditor: View {
             .font(.caption)
         }
         .padding(.vertical, 4)
-        .onAppear {
-            if affiliation.organization == nil {
-                isChoosingOrganization = true
-            }
-        }
-    }
-
-    /// Organizations the recipient is already affiliated with through other
-    /// affiliations, so the picker cannot create a duplicate.
-    private var otherOrganizations: [Organization] {
-        (affiliation.recipient?.affiliations ?? [])
-            .filter { $0 !== affiliation }
-            .compactMap(\.organization)
-    }
-
-    /// Cancelling the picker on a never-assigned affiliation removes it, so no
-    /// empty primary affiliation is left behind.
-    private func discardIfEmpty() {
-        guard affiliation.organization == nil else { return }
-        affiliation.recipient?.affiliations?.removeAll { $0 === affiliation }
-        modelContext.delete(affiliation)
     }
 
     private var orchestraStatusBinding: Binding<OrchestraMemberStatus?> {

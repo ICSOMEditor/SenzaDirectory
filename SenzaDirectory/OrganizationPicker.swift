@@ -1,12 +1,16 @@
 import SwiftUI
 import SwiftData
 
+enum OrganizationPickerSelection {
+    case existing(Organization)
+    case create(String)
+}
+
 /// Searchable picker for reusing existing organizations instead of typing
 /// them again. Orchestras (the common case) sort first, then everything else
 /// by member count. When the search text matches nothing exactly, a
 /// "create new organization" row appears.
 struct OrganizationPicker: View {
-    @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Query(sort: [SortDescriptor(\Organization.name)])
     private var organizations: [Organization]
@@ -17,40 +21,58 @@ struct OrganizationPicker: View {
     /// belongs to through another affiliation).
     var excluding: [Organization] = []
 
-    /// Called with the chosen organization, or a freshly created one.
-    let onSelect: (Organization) -> Void
+    /// Called with the chosen organization or the name for one to create.
+    let onSelect: (OrganizationPickerSelection) -> Void
 
     var body: some View {
+#if os(macOS)
+        // Keep search and cancellation in the sheet to avoid nested toolbar updates.
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Choose Organization")
+                .font(.headline)
+            TextField("Search or create", text: $searchText)
+                .textFieldStyle(.roundedBorder)
+            organizationList
+            Button("Cancel") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding()
+        .frame(minWidth: 400, minHeight: 420)
+#else
         NavigationStack {
-            List {
-                if !orchestras.isEmpty {
-                    Section("Orchestras") {
-                        organizationRows(orchestras)
+            organizationList
+                .navigationTitle("Choose Organization")
+                .navigationBarTitleDisplayMode(.inline)
+                .searchable(text: $searchText, prompt: "Search or create")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { dismiss() }
                     }
                 }
-                if !others.isEmpty {
-                    Section("Other Organizations") {
-                        organizationRows(others)
-                    }
-                }
-                if showsCreateRow {
-                    Section {
-                        Button {
-                            createAndSelect()
-                        } label: {
-                            Label("Create \"\(trimmedSearch)\"", systemImage: "plus.circle.fill")
-                        }
-                    }
+        }
+#endif
+    }
+
+    private var organizationList: some View {
+        List {
+            if !orchestras.isEmpty {
+                Section("Orchestras") {
+                    organizationRows(orchestras)
                 }
             }
-            .navigationTitle("Choose Organization")
-#if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-#endif
-            .searchable(text: $searchText, prompt: "Search or create")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+            if !others.isEmpty {
+                Section("Other Organizations") {
+                    organizationRows(others)
+                }
+            }
+            if showsCreateRow {
+                Section {
+                    Button {
+                        createAndSelect()
+                    } label: {
+                        Label("Create \"\(trimmedSearch)\"", systemImage: "plus.circle.fill")
+                    }
                 }
             }
         }
@@ -60,7 +82,7 @@ struct OrganizationPicker: View {
     private func organizationRows(_ organizations: [Organization]) -> some View {
         ForEach(organizations) { organization in
             Button {
-                select(organization)
+                select(.existing(organization))
             } label: {
                 HStack {
                     Text(organization.name)
@@ -110,14 +132,12 @@ struct OrganizationPicker: View {
         return !organizations.contains { ICSOMOrchestras.normalize($0.name) == key }
     }
 
-    private func select(_ organization: Organization) {
-        onSelect(organization)
+    private func select(_ selection: OrganizationPickerSelection) {
+        onSelect(selection)
         dismiss()
     }
 
     private func createAndSelect() {
-        let organization = Organization(name: trimmedSearch, kind: .other)
-        modelContext.insert(organization)
-        select(organization)
+        select(.create(trimmedSearch))
     }
 }
