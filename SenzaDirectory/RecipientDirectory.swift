@@ -71,13 +71,17 @@ final class RecipientDirectory {
         recipientsByID[id]
     }
 
-    /// Call when recipients may have been added or removed. Does nothing when
-    /// only their order differs, so that edits can settle first.
+    /// Call when recipients may have been added or removed. When only their
+    /// order differs, records the new tie-breaking order without immediately
+    /// rearranging rows so that edits can settle first.
     func update(recipients: [Recipient]) {
         let isUnchanged = recipients.count == recipientsByID.count && recipients.allSatisfy {
             recipientsByID[$0.persistentModelID] === $0
         }
-        guard !isUnchanged else { return }
+        if isUnchanged {
+            orderedIDs = recipients.map(\.persistentModelID)
+            return
+        }
 
         var byID: [PersistentIdentifier: Recipient] = [:]
         var kept: [PersistentIdentifier: RecipientTableRow] = [:]
