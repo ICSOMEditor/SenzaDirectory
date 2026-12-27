@@ -12,14 +12,15 @@ struct ContentView: View {
 
     @State private var selectedRecipientID: PersistentIdentifier?
     @State private var searchText = ""
-    @State private var sortOrder = [KeyPathComparator(\Recipient.lastName), KeyPathComparator(\Recipient.firstName)]
+    @State private var sortOrder = Self.nameOrder
     @State private var isImportingCSV = false
     @State private var importMessage: String?
-    /// Memoized filter+sort of `recipients`. Recomputed only when the search
-    /// text, sort order, or recipient count changes — not on every model edit —
-    /// so typing in a cell doesn't re-sort thousands of rows per keystroke.
-    /// Row content stays current regardless because `Recipient` is `@Observable`.
-    @State private var displayedRecipients: [Recipient] = []
+    @State private var directory = RecipientDirectory()
+
+    private static let nameOrder = [
+        KeyPathComparator(\RecipientTableRow.lastName),
+        KeyPathComparator(\RecipientTableRow.firstName),
+    ]
 
     var body: some View {
         NavigationSplitView {
@@ -71,13 +72,14 @@ struct ContentView: View {
         }
         .onAppear {
             ICSOMOrchestras.seed(into: modelContext)
-            recomputeDisplayedRecipients()
+            arrangeRows()
+            directory.update(recipients: recipients)
         }
-        .onChange(of: searchText) { _, _ in recomputeDisplayedRecipients() }
-        .onChange(of: sortOrder) { _, _ in recomputeDisplayedRecipients() }
-        .onChange(of: usesTable) { _, _ in recomputeDisplayedRecipients() }
-        .onChange(of: recipients.count) { _, _ in recomputeDisplayedRecipients() }
-        .onChange(of: recipientsFingerprint) { _, _ in scheduleDebouncedRecompute() }
+        .onChange(of: searchText) { _, _ in arrangeRows() }
+        .onChange(of: sortOrder) { _, _ in arrangeRows() }
+        .onChange(of: usesTable) { _, _ in arrangeRows() }
+        .onChange(of: recipients) { _, _ in directory.update(recipients: recipients) }
+        .onChange(of: selectedRecipientID) { _, _ in directory.commitChanges() }
         .alert("CSV Import", isPresented: importMessageIsPresented) {
             Button("OK", role: .cancel) {
                 importMessage = nil
@@ -106,7 +108,7 @@ struct ContentView: View {
 
     private var recipientList: some View {
         List(selection: $selectedRecipientID) {
-            ForEach(displayedRecipients) { recipient in
+            ForEach(directory.visibleRecipients) { recipient in
                 NavigationLink(value: recipient.persistentModelID) {
                     RecipientRow(recipient: recipient)
                 }
@@ -117,43 +119,43 @@ struct ContentView: View {
     }
 
     private var recipientTable: some View {
-        Table(of: Recipient.self, selection: $selectedRecipientID, sortOrder: $sortOrder) {
-            TableColumn("First", value: \.firstName) { recipient in
-                editableTextField("First name", recipient: recipient, keyPath: \.firstName)
+        Table(of: RecipientTableRow.self, selection: $selectedRecipientID, sortOrder: $sortOrder) {
+            TableColumn("First", value: \.firstName) { row in
+                editableTextField("First name", row: row, value: row.firstName, keyPath: \.firstName)
             }
-            TableColumn("Last", value: \.lastName) { recipient in
-                editableTextField("Last name", recipient: recipient, keyPath: \.lastName)
+            TableColumn("Last", value: \.lastName) { row in
+                editableTextField("Last name", row: row, value: row.lastName, keyPath: \.lastName)
             }
-            TableColumn("Addressee", value: \.displayNameOverride) { recipient in
-                editableTextField("Display name override", recipient: recipient, keyPath: \.displayNameOverride)
+            TableColumn("Addressee", value: \.displayNameOverride) { row in
+                editableTextField("Display name override", row: row, value: row.displayNameOverride, keyPath: \.displayNameOverride)
             }
-            TableColumn("Organization", value: \.mailingCompany) { recipient in
-                Text(recipient.mailingCompany)
+            TableColumn("Organization", value: \.mailingCompany) { row in
+                Text(row.mailingCompany)
                     .foregroundStyle(.secondary)
             }
-            TableColumn("Email", value: \.email) { recipient in
-                editableTextField("Email", recipient: recipient, keyPath: \.email)
+            TableColumn("Email", value: \.email) { row in
+                editableTextField("Email", row: row, value: row.email, keyPath: \.email)
             }
-            TableColumn("City", value: \.city) { recipient in
-                editableTextField("City", recipient: recipient, keyPath: \.city)
+            TableColumn("City", value: \.city) { row in
+                editableTextField("City", row: row, value: row.city, keyPath: \.city)
             }
-            TableColumn("State", value: \.state) { recipient in
-                editableTextField("State", recipient: recipient, keyPath: \.state)
+            TableColumn("State", value: \.state) { row in
+                editableTextField("State", row: row, value: row.state, keyPath: \.state)
             }
-            TableColumn("ZIP", value: \.postalCode) { recipient in
+            TableColumn("ZIP", value: \.postalCode) { row in
 #if os(macOS)
                 InlineEditableTextCell(
                     label: "ZIP/postal code",
-                    text: postalCodeBinding(for: recipient),
-                    isSelected: selectedRecipientID == recipient.persistentModelID,
-                    select: { selectedRecipientID = recipient.persistentModelID }
+                    value: row.postalCode,
+                    editingText: editedRecipient(for: row).map(postalCodeBinding(for:)),
+                    select: { selectedRecipientID = row.id }
                 )
 #else
-                Text(recipient.postalCode)
+                Text(row.postalCode)
 #endif
             }
-            TableColumn("Mailing") { recipient in
-                if recipient.isEligibleForMailing {
+            TableColumn("Mailing") { row in
+                if row.isEligibleForMailing {
                     Text("Eligible")
                         .foregroundStyle(.secondary)
                 } else {
@@ -162,8 +164,8 @@ struct ContentView: View {
                 }
             }
         } rows: {
-            ForEach(displayedRecipients) { recipient in
-                TableRow(recipient)
+            ForEach(directory.rows) { row in
+                TableRow(row)
             }
         }
     }
@@ -171,19 +173,26 @@ struct ContentView: View {
     @ViewBuilder
     private func editableTextField(
         _ label: String,
-        recipient: Recipient,
+        row: RecipientTableRow,
+        value: String,
         keyPath: ReferenceWritableKeyPath<Recipient, String>
     ) -> some View {
 #if os(macOS)
         InlineEditableTextCell(
             label: label,
-            text: recipientTextBinding(for: recipient, keyPath: keyPath),
-            isSelected: selectedRecipientID == recipient.persistentModelID,
-            select: { selectedRecipientID = recipient.persistentModelID }
+            value: value,
+            editingText: editedRecipient(for: row).map { recipientTextBinding(for: $0, keyPath: keyPath) },
+            select: { selectedRecipientID = row.id }
         )
 #else
-        Text(recipient[keyPath: keyPath])
+        Text(value)
 #endif
+    }
+
+    /// The model behind a row, only for the selected row: cells must not read
+    /// models for any other row (see `RecipientTableRow`).
+    private func editedRecipient(for row: RecipientTableRow) -> Recipient? {
+        selectedRecipientID == row.id ? directory.recipient(for: row.id) : nil
     }
 
     private func recipientTextBinding(
@@ -209,62 +218,10 @@ struct ContentView: View {
         )
     }
 
-    /// Cheap fingerprint of the fields search and sorting depend on, used to
-    /// detect content edits (the array itself compares equal element-by-element
-    /// because its elements are the same object identities before and after a
-    /// mutation). Excludes relationships, which would fault thousands of rows.
-    private var recipientsFingerprint: Int {
-        var hasher = Hasher()
-        for recipient in recipients {
-            hasher.combine(recipient.firstName)
-            hasher.combine(recipient.lastName)
-            hasher.combine(recipient.displayNameOverride)
-            hasher.combine(recipient.email)
-            hasher.combine(recipient.city)
-            hasher.combine(recipient.state)
-            hasher.combine(recipient.postalCode)
-        }
-        return hasher.finalize()
-    }
-
-    @State private var debouncedRecomputeTask: Task<Void, Never>?
-
-    /// Edits recompute membership and ordering only after typing pauses, so a
-    /// rename that changes search matches or sort order does settle, but not on
-    /// every keystroke.
-    private func scheduleDebouncedRecompute() {
-        debouncedRecomputeTask?.cancel()
-        debouncedRecomputeTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(600))
-            guard !Task.isCancelled else { return }
-            recomputeDisplayedRecipients()
-        }
-    }
-
-    private func recomputeDisplayedRecipients() {
-        if usesTable {
-            displayedRecipients = filteredRecipients.sorted(using: sortOrder)
-        } else {
-            // The compact list has no sort control; always use name order
-            // rather than leaking the table's column sort into it.
-            displayedRecipients = filteredRecipients.sorted(using: [
-                KeyPathComparator(\Recipient.lastName),
-                KeyPathComparator(\Recipient.firstName),
-            ])
-        }
-    }
-
-    private var filteredRecipients: [Recipient] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return recipients }
-        let lowercaseQuery = query.lowercased()
-        return recipients.filter { recipient in
-            recipient.fullName.lowercased().contains(lowercaseQuery) ||
-            recipient.mailingCompany.lowercased().contains(lowercaseQuery) ||
-            recipient.email.lowercased().contains(lowercaseQuery) ||
-            recipient.city.lowercased().contains(lowercaseQuery) ||
-            recipient.state.lowercased().contains(lowercaseQuery)
-        }
+    private func arrangeRows() {
+        // The compact list has no sort control; always use name order rather
+        // than leaking the table's column sort into it.
+        directory.arrange(searchText: searchText, sortOrder: usesTable ? sortOrder : Self.nameOrder)
     }
 
     private var importMessageIsPresented: Binding<Bool> {
@@ -288,9 +245,10 @@ struct ContentView: View {
     }
 
     private func deleteRecipients(offsets: IndexSet) {
+        let visibleRecipients = directory.visibleRecipients
         withAnimation {
             for index in offsets {
-                modelContext.delete(displayedRecipients[index])
+                modelContext.delete(visibleRecipients[index])
             }
         }
     }
@@ -324,8 +282,9 @@ struct ContentView: View {
 
 private struct InlineEditableTextCell: View {
     let label: String
-    let text: Binding<String>
-    let isSelected: Bool
+    let value: String
+    /// Non-nil only for the selected row.
+    let editingText: Binding<String>?
     let select: () -> Void
 
     @FocusState private var isFocused: Bool
@@ -335,16 +294,14 @@ private struct InlineEditableTextCell: View {
     // what made the table unresponsive.
     var body: some View {
         ZStack {
-            if isSelected {
-                TextField(label, text: text)
+            if let editingText {
+                TextField(label, text: editingText)
                     .textFieldStyle(.plain)
                     .focused($isFocused)
             } else {
-                Text(text.wrappedValue)
+                Text(value)
                     .frame(maxWidth: .infinity, alignment: .leading)
-            }
 
-            if !isSelected {
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture {

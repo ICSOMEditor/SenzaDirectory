@@ -998,4 +998,160 @@ struct SenzaDirectoryTests {
         #expect(miriam.mailingCompany == "Curtis Institute of Music")
         #expect(miriam.source == .subscription)
     }
+
+    @Test func csvImportMatchesLaterRowsAgainstValuesChangedByEarlierRows() throws {
+        let context = try makeTestContext()
+        context.insert(Recipient(firstName: "Jane", lastName: "Doe", email: "old@example.org",
+                                 street1: "100 Main St", city: "Chicago", state: "IL", postalCode: "60601"))
+        try context.save()
+
+        let table = try RecipientCSVParser.parse("""
+        first_name,last_name,organization,email,street1,city,state,zip
+        Jane,Doe,,new@example.org,100 Main St,Chicago,IL,60601
+        ,,Chicago Library,new@example.org,,,,
+        ,,Boston Library,old@example.org,,,,
+        """)
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+
+        #expect(summary.updatedRecipients == 2)
+        #expect(summary.insertedRecipients == 1)
+    }
+
+    @Test func csvImportMatchesOrganizationOnlyRowsCreatedInTheSameFile() throws {
+        let context = try makeTestContext()
+        let table = try RecipientCSVParser.parse("""
+        first_name,last_name,organization,city
+        ,,Juilliard Library,
+        ,,Juilliard Library,New York
+        Ada,Lovelace,Juilliard Library,
+        ,,Juilliard Library,
+        """)
+
+        let summary = try RecipientCSVImporter.importRows(table.rows, into: context)
+
+        #expect(summary.insertedRecipients == 2)
+        #expect(summary.updatedRecipients == 2)
+    }
+
+    private func makeDirectory(
+        settleDelay: Duration = .seconds(60)
+    ) throws -> (ModelContext, RecipientDirectory, [Recipient]) {
+        let context = try makeTestContext()
+        let recipients = ["Adams", "Brown", "Clark"].map { name in
+            Recipient(firstName: "Pat", lastName: name, street1: "1 Main St",
+                      city: "Boston", state: "MA", postalCode: "02115")
+        }
+        recipients.forEach(context.insert)
+        try context.save()
+
+        let directory = RecipientDirectory(settleDelay: settleDelay)
+        directory.arrange(searchText: "", sortOrder: [KeyPathComparator(\RecipientTableRow.lastName)])
+        directory.update(recipients: recipients)
+        return (context, directory, recipients)
+    }
+
+    /// Lets the directory's queued change handling run.
+    private func settle() async throws {
+        try await Task.sleep(for: .milliseconds(100))
+    }
+
+    @Test func directorySortsAndSearchesRows() throws {
+        let (context, directory, recipients) = try makeDirectory()
+        let organization = Organization(name: "Utah Symphony", kind: .orchestra)
+        context.insert(organization)
+        context.insert(Affiliation(recipient: recipients[2], organization: organization, isPrimary: true))
+        try context.save()
+
+        directory.arrange(searchText: "", sortOrder: [KeyPathComparator(\RecipientTableRow.lastName, order: .reverse)])
+        #expect(directory.rows.map(\.lastName) == ["Clark", "Brown", "Adams"])
+
+        directory.arrange(searchText: "  UTAH ", sortOrder: [KeyPathComparator(\RecipientTableRow.lastName)])
+        #expect(directory.rows.map(\.lastName) == ["Clark"])
+        #expect(directory.visibleRecipients.first === recipients[2])
+    }
+
+    @Test func directoryShowsEditsInPlaceThenReordersAfterEditsSettle() async throws {
+        let (_, directory, recipients) = try makeDirectory(settleDelay: .milliseconds(500))
+
+        recipients[0].lastName = "Young"
+        try await settle()
+        directory.commitChanges()
+        #expect(directory.rows.map(\.lastName) == ["Young", "Brown", "Clark"])
+
+        // A refetch that only reorders the same recipients moves nothing.
+        directory.update(recipients: recipients.reversed())
+        #expect(directory.rows.map(\.lastName) == ["Young", "Brown", "Clark"])
+
+        // A second edit to the same row is noticed too.
+        recipients[0].lastName = "Zimmer"
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(directory.rows.map(\.lastName) == ["Brown", "Clark", "Zimmer"])
+    }
+
+    @Test func directoryShowsRelationshipDrivenValuesWithoutWaiting() async throws {
+        let (context, directory, recipients) = try makeDirectory()
+        let recipient = recipients[0]
+        let first = Organization(name: "Utah Symphony", kind: .orchestra)
+        let second = Organization(name: "Oregon Symphony", kind: .orchestra)
+        context.insert(first)
+        context.insert(second)
+
+        let affiliation = Affiliation(isPrimary: true)
+        context.insert(affiliation)
+        affiliation.organization = first
+        affiliation.recipient = recipient
+        try await settle()
+        #expect(directory.rows[0].mailingCompany == "Utah Symphony")
+
+        affiliation.organization = second
+        try await settle()
+        #expect(directory.rows[0].mailingCompany == "Oregon Symphony")
+
+        recipient.affiliations?.removeAll { $0 === affiliation }
+        context.delete(affiliation)
+        try await settle()
+        #expect(directory.rows[0].mailingCompany == "")
+
+        recipient.recordMailReturn(issueCode: "63-2")
+        try await settle()
+        #expect(directory.rows[0].isEligibleForMailing == false)
+
+        recipient.street1 = "2 Main St"
+        try await settle()
+        #expect(directory.rows[0].isEligibleForMailing == true)
+
+        recipient.deliveryPreference = .doNotMail
+        try await settle()
+        #expect(directory.rows[0].isEligibleForMailing == false)
+    }
+
+    @Test func directoryFollowsCSVImportUpdates() async throws {
+        let (context, directory, recipients) = try makeDirectory(settleDelay: .milliseconds(50))
+        let table = try RecipientCSVParser.parse("""
+        first_name,last_name,email,organization
+        Pat,Brown,pat@example.org,Utah Symphony
+        """)
+
+        _ = try RecipientCSVImporter.importRows(table.rows, into: context)
+        try await settle()
+
+        let row = try #require(directory.rows.first { $0.id == recipients[1].persistentModelID })
+        #expect(row.email == "pat@example.org")
+        #expect(row.mailingCompany == "Utah Symphony")
+    }
+
+    @Test func directoryDropsDeletedRecipientsAndAddsNewOnes() async throws {
+        let (context, directory, recipients) = try makeDirectory()
+
+        recipients[1].city = "Salem"
+        context.delete(recipients[1])
+        let added = Recipient(firstName: "Pat", lastName: "Baker")
+        context.insert(added)
+        try context.save()
+        directory.update(recipients: [recipients[0], recipients[2], added])
+        try await settle()
+
+        #expect(directory.rows.map(\.lastName) == ["Adams", "Baker", "Clark"])
+        #expect(directory.recipient(for: recipients[1].persistentModelID) == nil)
+    }
 }

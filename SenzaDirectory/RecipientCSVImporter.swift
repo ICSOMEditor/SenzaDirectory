@@ -58,7 +58,10 @@ enum RecipientCSVImporter {
 
     static func importRows(_ rows: [CSVRow], into context: ModelContext) throws -> CSVImportSummary {
         var summary = CSVImportSummary()
-        var allRecipients = try context.fetch(FetchDescriptor<Recipient>())
+        var index = RecipientIndex()
+        for recipient in try context.fetch(FetchDescriptor<Recipient>()) {
+            index.update(recipient)
+        }
         let existingOrganizations = try context.fetch(FetchDescriptor<Organization>())
 
         var organizationsByName: [String: Organization] = [:]
@@ -96,7 +99,7 @@ enum RecipientCSVImporter {
             }
 
             let recipient = findMatchingRecipient(
-                in: allRecipients,
+                in: index,
                 firstName: firstName,
                 lastName: lastName,
                 displayName: displayNameField?.value ?? "",
@@ -115,7 +118,6 @@ enum RecipientCSVImporter {
             } else {
                 target = Recipient()
                 context.insert(target)
-                allRecipients.append(target)
             }
 
             applyRecipientFields(
@@ -147,6 +149,8 @@ enum RecipientCSVImporter {
                 }
                 applyAffiliation(row: row, recipient: target, organization: organization, context: context, issues: &summary.issues)
             }
+
+            index.update(target)
 
             if isNew {
                 summary.insertedRecipients += 1
@@ -341,7 +345,7 @@ enum RecipientCSVImporter {
     }
 
     private static func findMatchingRecipient(
-        in recipients: [Recipient],
+        in index: RecipientIndex,
         firstName: String,
         lastName: String,
         displayName: String,
@@ -367,7 +371,7 @@ enum RecipientCSVImporter {
 
         func matchingEmailRecipient() -> Recipient? {
             guard !rowEmail.isEmpty else { return nil }
-            let emailMatches = recipients.filter { recipient in
+            let emailMatches = index.recipients(withEmail: rowEmail).filter { recipient in
                 normalizedName(recipient.email) == rowEmail &&
                 !namesConflict(recipient, rowNames: rowNames)
             }
@@ -385,7 +389,7 @@ enum RecipientCSVImporter {
         // In particular, it outranks a shared email address and permits corrections
         // to a saved email.
         if let rowAddressKey, !rowNames.isEmpty {
-            let addressMatches = recipients.filter { recipient in
+            let addressMatches = index.recipients(named: rowNames).filter { recipient in
                 let matchesPersonalName = hasCompletePersonalName(firstName: recipient.firstName, lastName: recipient.lastName) &&
                     !recipientPersonalNameKeys(recipient).isDisjoint(with: rowNames)
                 return recipient.hasMailingAddress &&
@@ -414,7 +418,7 @@ enum RecipientCSVImporter {
         // or emails prevent the match; when no distinguishing information exists, a
         // single exact-name recipient is the least surprising upsert target.
         if !rowNames.isEmpty {
-            let nameMatches = recipients.filter { recipient in
+            let nameMatches = index.recipients(named: rowNames).filter { recipient in
                 !recipientNameKeys(recipient).isDisjoint(with: rowNames) &&
                 !addressesConflict(
                     recipient,
@@ -435,9 +439,7 @@ enum RecipientCSVImporter {
         // Organization-only rows need the organization plus compatible location data;
         // otherwise separate branches or offices would silently overwrite one another.
         if rowNames.isEmpty && !rowOrganization.isEmpty {
-            let organizationRecipients = recipients.filter { recipient in
-                recipientNameKeys(recipient).isEmpty &&
-                recipientHasOrganization(recipient, normalizedOrganization: rowOrganization) &&
+            let organizationRecipients = index.namelessRecipients(inOrganization: rowOrganization).filter { recipient in
                 !addressesConflict(
                     recipient,
                     rowAddressKey: rowAddressKey,
@@ -475,6 +477,62 @@ enum RecipientCSVImporter {
         }
 
         return nil
+    }
+
+    /// Buckets recipients by the values a row can match on, so each row is
+    /// compared with a few candidates instead of the whole directory.
+    private struct RecipientIndex {
+        private enum Key: Hashable {
+            case email(String)
+            case name(String)
+            /// Only recipients without any name are matched by organization.
+            case namelessInOrganization(String)
+        }
+
+        private var buckets: [Key: [ObjectIdentifier: Recipient]] = [:]
+        private var keysByRecipient: [ObjectIdentifier: Set<Key>] = [:]
+
+        /// Adds the recipient, or moves it after its matching values change.
+        mutating func update(_ recipient: Recipient) {
+            let id = ObjectIdentifier(recipient)
+            for key in keysByRecipient[id] ?? [] {
+                buckets[key]?[id] = nil
+            }
+
+            var keys: Set<Key> = []
+            let email = normalizedName(recipient.email)
+            if !email.isEmpty {
+                keys.insert(.email(email))
+            }
+            let names = recipientNameKeys(recipient)
+            keys.formUnion(names.map(Key.name))
+            if names.isEmpty {
+                for affiliation in recipient.affiliations ?? [] {
+                    keys.insert(.namelessInOrganization(normalizedName(affiliation.organization?.name ?? "")))
+                }
+            }
+
+            for key in keys {
+                buckets[key, default: [:]][id] = recipient
+            }
+            keysByRecipient[id] = keys
+        }
+
+        func recipients(withEmail email: String) -> [Recipient] {
+            Array(buckets[.email(email), default: [:]].values)
+        }
+
+        func recipients(named names: Set<String>) -> [Recipient] {
+            var matches: [ObjectIdentifier: Recipient] = [:]
+            for name in names {
+                matches.merge(buckets[.name(name), default: [:]]) { current, _ in current }
+            }
+            return Array(matches.values)
+        }
+
+        func namelessRecipients(inOrganization organization: String) -> [Recipient] {
+            Array(buckets[.namelessInOrganization(organization), default: [:]].values)
+        }
     }
 
     private static func completeAddressKey(
@@ -560,12 +618,6 @@ enum RecipientCSVImporter {
     private static func namesConflict(_ recipient: Recipient, rowNames: Set<String>) -> Bool {
         let recipientNames = recipientNameKeys(recipient)
         return !rowNames.isEmpty && !recipientNames.isEmpty && recipientNames.isDisjoint(with: rowNames)
-    }
-
-    private static func recipientHasOrganization(_ recipient: Recipient, normalizedOrganization: String) -> Bool {
-        (recipient.affiliations ?? []).contains { affiliation in
-            normalizedName(affiliation.organization?.name ?? "") == normalizedOrganization
-        }
     }
 
     private static func emailsAreCompatible(_ recipientEmail: String, _ rowEmail: String) -> Bool {
